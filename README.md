@@ -4,7 +4,7 @@
 
 **English** · [Română](README_RO.md) · [Français](README_FR.md) · [Deutsch](README_DE.md)
 
-**Version 5.10.0** · Windows 10 / 11 · the app and the documents in English, Romanian, French and German
+**Version 5.10.2** · Windows 10 / 11 · the app and the documents in English, Romanian, French and German
 
 ## For teachers
 
@@ -27,14 +27,14 @@ alt="A guided experiment: The Magic Thermometer"></p>
 Every screen and every button is explained, with pictures, in the
 [User manual](MagicBox/docs/en/user_manual.pdf) [⬇](https://github.com/GeoEduLab/MagicBox/raw/main/MagicBox/docs/en/user_manual.pdf).*
 
-### ⬇️ [Download MagicBox 5.10.0 (a single ZIP file)](https://github.com/GeoEduLab/MagicBox/releases/download/v5.10.0/MagicBox_v5.10.0.zip)
+### ⬇️ [Download MagicBox 5.10.2 (a single ZIP file)](https://github.com/GeoEduLab/MagicBox/releases/download/v5.10.2/MagicBox_v5.10.2.zip)
 
 The archive holds everything: the app, the guides, the sheets, the box
 firmware and its flashing guide, all from the same version.
 
 The documents alone (guides, sheets, First steps, the technical manual, the
 flashing guide, in all four languages, in the same folders as in the app):
-**[MagicBox_docs_v5.10.0.zip](https://github.com/GeoEduLab/MagicBox/releases/download/v5.10.0/MagicBox_docs_v5.10.0.zip)**. Every PDF below also opens here
+**[MagicBox_docs_v5.10.2.zip](https://github.com/GeoEduLab/MagicBox/releases/download/v5.10.2/MagicBox_docs_v5.10.2.zip)**. Every PDF below also opens here
 on GitHub; the ⬇ arrow next to it downloads it.
 
 ---
@@ -107,7 +107,7 @@ other firmware is needed.
 
 ## 3. The documents
 
-All of them in one archive: **[MagicBox_docs_v5.10.0.zip](https://github.com/GeoEduLab/MagicBox/releases/download/v5.10.0/MagicBox_docs_v5.10.0.zip)**. A
+All of them in one archive: **[MagicBox_docs_v5.10.2.zip](https://github.com/GeoEduLab/MagicBox/releases/download/v5.10.2/MagicBox_docs_v5.10.2.zip)**. A
 single PDF: click its name to read it on GitHub, or ⬇ to download it.
 
 | | English | Română | Français | Deutsch |

@@ -83,9 +83,11 @@
  * failures, so a PC firewall that silently drops port 8765 costs
  * nothing but a log line.
  *
- * Known limit (acceptable for classroom): if the PC vanishes without
- * closing the socket, a TCP write can stall the loop for the WiFi
- * timeout before the connection is declared dead.
+ * TCP writes never block the loop (2.5.1): lines wait in a small queue
+ * that is written every 100 ms without waiting. If the network backs up,
+ * only 50 Hz IMU lines are left out; the 1 Hz packet arrives late rather
+ * than not at all, and after 10 s with nothing sent the session is
+ * closed and reopened.
  *
  * Libraries (Arduino Library Manager):
  *   Adafruit VEML7700 · Adafruit BME280 · Adafruit Unified Sensor · ArduinoJson
@@ -99,6 +101,7 @@
  */
 
 #include <WiFi.h>
+#include <esp_wifi.h>     // esp_wifi_set_protocol (802.11b/g only)
 #include <WiFiUdp.h>
 #include <WebServer.h>
 #include <DNSServer.h>
@@ -180,7 +183,24 @@
 //        the EASE summer school (soil probe, SGP30, SGP41, BMV080) are now
 //        part of the one MagicBox firmware. Nothing else changed; a box
 //        without them sends exactly what 2.3.0 sent.
-#define FW_VERSION "2.5.0"
+// 2.5.1  WiFi that stays up all day (2026-11-09). A box that lost the
+//        network (router dropped it) never came back: the ESP32 core
+//        rejoins only for some disconnect reasons. The box now rejoins by
+//        itself when the ESP32 core gives up (15, 30, then every 60 s),
+//        without cutting into a join in progress, and says why it dropped
+//        (reason + signal) on Serial. A slow network no longer freezes the
+//        box for 10-20 s inside a TCP write: lines wait in a queue that
+//        is written every 100 ms without waiting (~10 TCP segments a
+//        second instead of 51, the lwIP limit is 16 unacknowledged), and
+//        after 10 s with nothing sent the session is closed and reopened.
+//        When the network backs up only 50 Hz IMU lines are left out;
+//        the 1 Hz packet, the headers and command replies always go
+//        (first try skipped every kind alike, so over WiFi the 1 Hz
+//        values arrived only every 5-10 s). WiFi power saving is off
+//        (boxes run on USB).
+//        Joins as 802.11b/g only: the INCDFP access point kept dropping
+//        boxes on 802.11n (reason 34, frames not ACKed) at -50 dBm.
+#define FW_VERSION "2.5.1"
 
 // ── Provisioning ────────────────────────────────────────────────
 #define AP_PREFIX        "MagicBox-"      // AP SSID = prefix + last 4 of device ID
@@ -196,6 +216,19 @@
 #define TCP_RETRY_MAX_MS    60000   // backoff ceiling (5 → 10 → 20 → 40 → 60 s)
 #define TCP_CONNECT_TIMEOUT_MS 3000 // handshake budget — polled, never blocks the loop
 #define TCP_WRITE_TIMEOUT_MS   1500 // send timeout on an established session (as before)
+#define TCP_STALL_MS          10000 // nothing could be sent for this long: drop the session
+#define TCP_BATCH_MS            100 // lines waiting for WiFi go out together, ~10 writes/s
+#define TCP_IMU_ROOM           1200 // IMU lines are queued only below this (~10 lines)
+#define TCP_OUT_MAX            8192 // hard cap of the WiFi queue (~15 s of 1 Hz packets)
+#define STA_REJOIN_QUIET_MS   10000 // core silent this long after a drop = it gave up
+#define STA_REJOIN_MIN_MS     15000 // hand-made rejoins back off 15 -> 30 -> 60 s
+#define STA_REJOIN_MAX_MS     60000
+// Join as 802.11b/g only (no 802.11n). Experiment of 2026-11-09: the
+// INCDFP access point dropped boxes with reason 34 (frames not ACKed) at
+// -50 dBm; 11n aggregation is a known source of that with ESP32. A box
+// needs ~5 kB/s, far below 11g.
+#define WIFI_NO_11N 1
+
 
 // ── Sensor enable flags ──────────────────────────────────────────
 #define HAS_VEML7700  1
@@ -367,25 +400,106 @@ static unsigned long t_portal_retry  = 0;             // last retry from the por
 static bool          portal_retrying = false;         // STA attempt with the AP still up
 static bool          portal_up       = false;         // AP + web server running
 static volatile uint8_t sta_reason   = 0;             // last STA disconnect reason
+static volatile uint8_t sta_reason_seen = 0;          // same, for the running-state log
 static uint8_t       fail_reason     = 0;             // reason behind the last failed join
 static bool          udp_started     = false;
 static bool          tcp_announced   = false;     // headers sent on this TCP session
 static unsigned long t_last_tcp_try  = 0;
 static unsigned long tcp_retry_ms    = TCP_RETRY_MS;  // grows after failures
 static int           tcp_pending_fd  = -1;            // handshake in progress
+static String        tcp_out;                         // whole lines waiting for the socket
+static unsigned long t_tcp_flush     = 0;             // last write attempt
+static unsigned long t_tcp_sent      = 0;             // last time bytes left the box
+static unsigned long tcp_dropped     = 0;             // lines skipped, network backed up
+static unsigned long st_sent = 0, st_skip = 0, st_skip_env = 0, t_st = 0;   // DIAG
+static unsigned long st_writes = 0, st_eagain = 0;                          // DIAG
+static unsigned int  st_qmax = 0;                                           // DIAG
+static unsigned long t_sta_lost      = 0;             // when the network went (0 = up)
+static unsigned long t_sta_rejoin    = 0;             // last hand-made rejoin
+static unsigned long sta_rejoin_ms   = STA_REJOIN_MIN_MS;
+static volatile unsigned long t_sta_event = 0;        // last disconnect event (core retry)
 static unsigned long t_tcp_pending   = 0;
 static IPAddress     server_ip;
 static uint16_t      server_port     = 0;
 static String        SENSOR_LIST;                 // built in setup()
 
 // ── Output: every protocol line goes to Serial and (if up) TCP ──
-static void sendLine(const String& s) {
-  Serial.println(s);
-  if (tcp.connected()) {
-    tcp.print(s);
-    tcp.print("\n");
+// TCP never blocks the loop. Lines are appended whole to one queue
+// (tcp_out) and the queue is written with a single non-blocking send
+// every TCP_BATCH_MS, so the 50 Hz IMU stream leaves as ~10 segments a
+// second instead of 51. lwIP keeps at most TCP_SND_QUEUELEN = 16
+// segments unacknowledged (core 3.3.12: TCP_SND_BUF 5744, MSS 1436):
+// one segment per line filled that in ~0.3 s of slow ACKs. Bytes leave
+// in queue order, so a line the socket half-took is finished before the
+// next one and the stream stays line-for-line identical. When the
+// network backs up only IMU lines are left out (they stop being queued
+// past TCP_IMU_ROOM bytes); the 1 Hz packet, the headers and command
+// replies are always queued and arrive late rather than not at all.
+static void tcpDrop() {          // session gone: forget what was waiting
+  tcp_out = "";
+}
+
+static void tcpFlush(unsigned long now) {
+  t_tcp_flush = now;
+  if (!tcp_out.length()) { t_tcp_sent = now; return; }   // nothing waiting = not stalled
+  int fd = tcp.fd();
+  if (fd < 0) return;
+  st_writes++;                                                       // DIAG
+  int r = lwip_send(fd, tcp_out.c_str(), tcp_out.length(), MSG_DONTWAIT);
+  if (r > 0) {
+    tcp_out.remove(0, r);
+    t_tcp_sent = now;
+  } else if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+    Serial.printf("[WiFi] TCP send error %d: closing\n", errno);
+    tcp.stop();
+    tcpDrop();
+  } else {
+    st_eagain++;                                                     // DIAG
   }
 }
+
+static void tcpService(unsigned long now) {      // called from loop()
+  if (now - t_st >= 10000) {                                         // DIAG
+    t_st = now;
+    if (tcp_announced)
+      Serial.printf("[DIAG] 10 s: sent %lu, skipped %lu (env %lu), writes %lu "
+                    "(full %lu), queue max %u B, rssi %d\n",
+                    st_sent, st_skip, st_skip_env, st_writes, st_eagain,
+                    st_qmax, WiFi.RSSI());
+    st_sent = st_skip = st_skip_env = st_writes = st_eagain = 0;
+    st_qmax = 0;
+  }
+  if (!tcp_announced) return;
+  if (now - t_tcp_flush >= TCP_BATCH_MS) tcpFlush(now);
+  if (tcp.connected() && now - t_tcp_sent > TCP_STALL_MS) {
+    Serial.printf("[WiFi] Nothing sent for %u s (%lu lines skipped): reopening\n",
+                  TCP_STALL_MS / 1000, tcp_dropped);
+    tcp.stop();
+    tcpDrop();
+  }
+}
+
+// imu = true: a 50 Hz IMU line, the only kind that may be left out.
+static void sendLine(const String& s, bool imu = false) {
+  Serial.println(s);
+  if (!tcp_announced || !tcp.connected()) return;
+  size_t q = tcp_out.length();
+  if ((imu && q >= TCP_IMU_ROOM) || q + s.length() + 1 > TCP_OUT_MAX) {
+    tcp_dropped++; st_skip++; if (!imu) st_skip_env++;              // DIAG
+    return;
+  }
+  tcp_out += s;
+  tcp_out += '\n';
+  st_sent++;                                                         // DIAG
+  if (tcp_out.length() > st_qmax) st_qmax = tcp_out.length();       // DIAG
+}
+
+// Collects printed text into a String (the headers, for the TCP queue).
+struct StringPrint : public Print {
+  String& out;
+  explicit StringPrint(String& o) : out(o) {}
+  size_t write(uint8_t c) override { out += (char)c; return 1; }
+};
 
 static void sendHeadersTo(Print& out) {
   out.print("DEVICE: ");  out.println(DEVICE_ID);
@@ -649,9 +763,14 @@ static void sgp41Comp(float t, float h, uint16_t comp[2]) {
 #endif
 
 // ── Commands (USB serial and the WiFi link) ─────────────────────
+static void queueHeaders() {      // headers on the WiFi link, through the queue
+  StringPrint sp(tcp_out);
+  sendHeadersTo(sp);
+}
+
 static void sendHeadersAll() {
   sendHeadersTo(Serial);
-  if (tcp.connected()) sendHeadersTo(tcp);
+  if (tcp_announced && tcp.connected()) queueHeaders();
 }
 
 static void handleCommand(String cmd) {
@@ -789,6 +908,8 @@ static void onStaDisconnected(WiFiEvent_t, WiFiEventInfo_t info) {
   // hide the real reason (e.g. 201, network not found).
   if (r == WIFI_REASON_ASSOC_LEAVE || r == 36) return;
   sta_reason = r;
+  sta_reason_seen = r;
+  t_sta_event = millis();
 }
 
 static FailKind failKind(uint8_t r) {
@@ -971,6 +1092,13 @@ static void startPortal() {
                 ap_ssid);
 }
 
+static void staProtocol() {
+#if WIFI_NO_11N
+  esp_err_t e = esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G);
+  Serial.printf("[WiFi] 802.11b/g only (11n off): %s\n", e == ESP_OK ? "ok" : "failed");
+#endif
+}
+
 // ── WiFi: state machine — portal / STA connect / beacon+TCP ────
 static void wifiLoop(unsigned long now) {
   switch (wifi_state) {
@@ -1039,14 +1167,38 @@ static void wifiLoop(unsigned long now) {
       tcpAbortPending();
       tcp.stop();
       tcp_announced = false;
-      Serial.println("[WiFi] Connection lost: waiting for reconnect");
+      tcpDrop();
+      t_sta_lost = now;
+      t_sta_rejoin = now;
+      sta_rejoin_ms = STA_REJOIN_MIN_MS;
+      Serial.printf("[WiFi] Connection lost (reason %u): waiting for reconnect\n",
+                    sta_reason_seen);
     }
-    return;  // WiFi.setAutoReconnect(true) handles rejoining
+    // The core rejoins by itself only for some reasons; for the others it
+    // goes quiet and the box would stay offline. Step in only then: no
+    // disconnect event for 10 s means the core is not trying any more
+    // (interrupting a join in progress makes the router refuse the box).
+    if (t_sta_lost && (long)(now - t_sta_event) >= (long)STA_REJOIN_QUIET_MS &&
+        now - t_sta_rejoin >= sta_rejoin_ms) {
+      t_sta_rejoin = now;
+      t_sta_event  = now;   // give this join its own quiet window
+      sta_rejoin_ms = min((unsigned long)STA_REJOIN_MAX_MS, sta_rejoin_ms * 2);
+      Serial.printf("[WiFi] Still offline after %lu s (reason %u): rejoining \"%s\"\n",
+                    (now - t_sta_lost) / 1000, sta_reason_seen, sta_ssid.c_str());
+      WiFi.disconnect(false, false);
+      staProtocol();
+      WiFi.begin(sta_ssid.c_str(), sta_pass.c_str());
+    }
+    return;
   }
 
   if (!udp_started) {
     udp.begin(BEACON_PORT);
     udp_started = true;
+    if (t_sta_lost)
+      Serial.printf("[WiFi] Back after %lu s\n", (now - t_sta_lost) / 1000);
+    t_sta_lost = 0;
+    Serial.printf("[WiFi] Signal %d dBm, channel %d\n", WiFi.RSSI(), WiFi.channel());
     Serial.print("[WiFi] IP: ");
     Serial.print(WiFi.localIP());
     Serial.printf(", listening for beacon on UDP %d\n", BEACON_PORT);
@@ -1091,12 +1243,16 @@ static void wifiLoop(unsigned long now) {
     // Session dropped — clean up and let the retry below reconnect.
     tcp.stop();
     tcp_announced = false;
-    Serial.println("[WiFi] TCP closed by server: will reconnect");
+    tcpDrop();
+    Serial.printf("[WiFi] TCP closed: will reconnect (signal %d dBm)\n", WiFi.RSSI());
   }
 
   if (tcp_pending_fd >= 0) {
     if (tcpPollConnect(now)) {
-      sendHeadersTo(tcp);
+      tcpDrop();
+      tcp_dropped = 0;
+      t_tcp_sent = now;
+      queueHeaders();         // first lines of the session, sent with the next batch
       tcp_announced = true;
       tcp_in.buf = "";
       Serial.println("[WiFi] TCP connected: streaming");
@@ -1320,6 +1476,9 @@ void setup() {
     WiFi.onEvent(onStaDisconnected, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
+    staProtocol();
+    WiFi.setSleep(false);   // power save off: on USB power, and modem sleep
+                            // delays the ACKs a 50 Hz stream lives on
     WiFi.begin(sta_ssid.c_str(), sta_pass.c_str());  // non-blocking; wifiLoop() polls
     Serial.printf("[WiFi] Joining \"%s\" ...\n", sta_ssid.c_str());
   } else {
@@ -1333,6 +1492,7 @@ void loop() {
   unsigned long now = millis();
 
   wifiLoop(now);
+  tcpService(now);
   pollCommands(Serial, serial_in, now);
   if (tcp.connected()) pollCommands(tcp, tcp_in, now);
 
@@ -1378,7 +1538,7 @@ void loop() {
       s += String(v[4], 3); s += ",";
       s += String(v[5], 3);
       s += "]]}";
-      sendLine(s);
+      sendLine(s, true);      // IMU: may be left out when WiFi backs up
     }
   }
   #endif

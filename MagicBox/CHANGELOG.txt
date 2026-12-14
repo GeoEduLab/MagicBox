@@ -3,6 +3,120 @@
 
 All notable changes to MagicBox, newest first.
 
+v5.10.2 — 14 December 2026
+--------------------------
+
+The four seismology activities, checked before a lesson at a high school.
+
+Fixed:
+
+  - **Resonance: the "You are shaking at" readout no longer shows 0.0 Hz
+    while the tower dances.** It only noticed big, fast swings, so at the
+    tower's rhythm (1 Hz, a few centimetres) it read zero, and at 1.8 Hz it
+    jumped between 0.7 and 2.0. It now follows a gentle, steady rhythm and
+    reads to a tenth of a hertz, the precision pupils need to compare it
+    with the buildings' own frequencies.
+  - Seismology: moving the box no longer stops the event counter. A
+    pupil who picked the box up or turned it on its side left the line
+    high for good, and every knock after that went uncounted until the app
+    was closed. The line now settles back to zero a few seconds after the
+    box is put down, and the counter works again.
+  - **Seismometer: "Save the peak" saves the knock, not your reaction
+    time.** The peak on screen fades after 3 s, and the saved value was the
+    faded one: a 0.200 g knock saved 5 s later went into the table as
+    0.024 g. It now saves the biggest value since the previous save (within
+    the last 10 s), so there is no need to hurry.
+  - Seismometer: a save during "Learning where zero is" is ignored. It
+    used to record a background of 0.000 g and unlock the next step.
+  - Earthquake: the shelters now rank the way the lesson says. Under
+    the table, in the corner and in the door frame pupils kept about the
+    same number of lives, because rolling crates hit everyone and every
+    shelter caught all the falling debris. Now the table and the wall
+    corner cover a pupil who stays inside them (crates included), the door
+    frame stops only what falls near its middle, and open floor is the
+    worst place. Three rounds per shelter now give a clear difference.
+  - Earthquake: nothing falls from the ceiling between shocks. Objects
+    kept dropping during the calm, so it looked as if it never stopped.
+    Debris now falls only while the ground shakes.
+  - Seismology: the window fits a 1366×768 screen. It opened taller
+    than the screen above the taskbar.
+
+  - **Air Quality (and every chart of a whole session) after an hour or
+    two, with several boxes.** Three things went wrong on a chart left
+    running. A box that lost WiFi or was restarted came back with a long
+    straight line drawn across the minutes it was away, as if it had
+    measured them: its line now has a hole there, and the smoothing starts
+    again after it. Past one hour the time axis showed "30:00" next to
+    "1:00:00" under "Time (min:s)": it now reads 0:30, 1:00, 1:30 under
+    "Time (h:min)". And when a chart is full and drops its oldest readings,
+    every box now loses them at the same place: a box that had stopped
+    early used to keep the axis at 0:00 for good, with the other lines
+    starting later and later to the right of an empty stretch.
+  - Heat islands: the chart keeps four hours, not one. After an hour
+    outdoors the lines of the boxes began to lose their left end.
+
+Added:
+
+  - Earthquake: a harder and more truthful game.
+    - A real seismogram. The strip at the top used to be random noise.
+      It now plays a real recording: the M 5.4 Tosya (Türkiye) earthquake
+      of 3 December 2026, as our own Slinky seismometer recorded it. The
+      small P wave comes first, then the S wave, about four times larger,
+      with the gap between them marked ("S−P ≈ 21 s").
+    - Each earthquake comes from somewhere. The warning says where, for
+      example "Vrancea, 150 km, depth 120 km · real warning ≈ 18 s",
+      worked out from the speeds of the P and S waves. The game counts
+      down six times faster. Late in a long game a local earthquake can
+      come from 20 km away: in reality there is no alert for it.
+    - What falls stays on the floor. Rubble heaps must be jumped over or
+      climbed. Strong shocks open cracks in the floor (falling in costs a
+      life). Tall cabinets in four rooms rock, then crash down: do not
+      stand next to them.
+    - A table at the end, and "Save results". For every shock: where it
+      came from, its magnitude, the warning, how quickly the pupil reached
+      a shelter, which one, and what hit them. The button saves it as a
+      CSV file for the worksheet.
+
+  - Seismology: a sixth card, "Peak (30 s)", the highest point of the
+    seismograph line in the last 30 seconds, in g and m/s². Investigation 3
+    asks for this number; before, it had to be read off the axis.
+  - Seismometer: the peak amplitude also in m/s², the unit used in
+    high-school physics.
+  - Resonance: the period next to the frequency (f ≈ 1.0 Hz · T ≈ 1.0 s)
+    and, beside each building, how many times its sway is bigger than the
+    hand's (at most ×10, at resonance).
+
+Changed:
+
+  - Seismology, Theory tab: "tilt the box slowly, the line stays calm"
+    was not true for a normal tilt. It now says what happens: the line
+    rises, then drops back to zero within a few seconds.
+
+v5.10.1 — 9 November 2026
+-------------------------
+
+Fixed:
+
+  - Boxes on WiFi no longer drop out after a few minutes. The package
+    ships firmware 2.5.1: a box that lost the network now rejoins by
+    itself, and a slow network no longer freezes it (see the firmware
+    changelog). Reflash a box that falls off WiFi.
+  - Readings that arrive late over WiFi keep their own time. When the
+    network hesitates, a box's readings of the last few seconds reach the
+    computer all at once. They were timed on arrival, so they piled up on
+    one moment: the chart kept a single point for five readings, the log
+    file had a cluster of rows and then a gap, and the motion charts could
+    run seconds ahead of the clock. Every reading is now placed at the
+    second the box took it (the box stamps each one), on USB and WiFi alike.
+    A WiFi box whose values on screen change only every 5-10 s is still
+    being held up by the network or its firmware; the file and the chart
+    are right afterwards.
+  - Air Quality: the shared chart really keeps 4 hours. It held only
+    the last 48 minutes of each box, because it counted one CO₂ reading
+    every 5 s while the box sends one every second. After 48 minutes the
+    line of a box still sending lost its left end, and next to a box that
+    had gone offline it seemed to slide to the right edge.
+
 v5.10.0 — 7 November 2026
 -------------------------
 

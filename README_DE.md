@@ -4,7 +4,7 @@
 
 [English](README.md) · [Română](README_RO.md) · [Français](README_FR.md) · **Deutsch**
 
-**Version 5.10.0** · Windows 10 / 11 · die App und die Dokumente auf Englisch, Rumänisch, Französisch und Deutsch
+**Version 5.10.2** · Windows 10 / 11 · die App und die Dokumente auf Englisch, Rumänisch, Französisch und Deutsch
 
 ## Für Lehrkräfte
 
@@ -29,7 +29,7 @@ alt="Ein geführtes Experiment: Das magische Thermometer"></p>
 Experiment. Jeder Bildschirm und jede Schaltfläche werden mit Bildern im
 [Benutzerhandbuch](MagicBox/docs/de/benutzerhandbuch.pdf) [⬇](https://github.com/GeoEduLab/MagicBox/raw/main/MagicBox/docs/de/benutzerhandbuch.pdf) erklärt.*
 
-### ⬇️ [MagicBox 5.10.0 herunterladen (eine einzige ZIP-Datei)](https://github.com/GeoEduLab/MagicBox/releases/download/v5.10.0/MagicBox_v5.10.0.zip)
+### ⬇️ [MagicBox 5.10.2 herunterladen (eine einzige ZIP-Datei)](https://github.com/GeoEduLab/MagicBox/releases/download/v5.10.2/MagicBox_v5.10.2.zip)
 
 Das Archiv enthält alles: die Anwendung, die Handbücher, die Arbeitsblätter,
 die Firmware der Box und die Anleitung zum Aufspielen, alles aus derselben
@@ -37,7 +37,7 @@ Version.
 
 Nur die Dokumente (Handbücher, Arbeitsblätter, Erste Schritte, technisches
 Handbuch, Firmware-Anleitung, in allen vier Sprachen, in denselben Ordnern wie
-in der Anwendung): **[MagicBox_docs_v5.10.0.zip](https://github.com/GeoEduLab/MagicBox/releases/download/v5.10.0/MagicBox_docs_v5.10.0.zip)**. Jedes PDF
+in der Anwendung): **[MagicBox_docs_v5.10.2.zip](https://github.com/GeoEduLab/MagicBox/releases/download/v5.10.2/MagicBox_docs_v5.10.2.zip)**. Jedes PDF
 unten öffnet sich auch hier auf GitHub; der Pfeil ⬇ daneben lädt es herunter.
 
 ---
@@ -117,7 +117,7 @@ setzen Sie für diese Box den Haken **Bewegungssensor verkehrt herum** unter
 
 ## 3. Die Dokumente
 
-Alle in einem Archiv: **[MagicBox_docs_v5.10.0.zip](https://github.com/GeoEduLab/MagicBox/releases/download/v5.10.0/MagicBox_docs_v5.10.0.zip)**. Ein
+Alle in einem Archiv: **[MagicBox_docs_v5.10.2.zip](https://github.com/GeoEduLab/MagicBox/releases/download/v5.10.2/MagicBox_docs_v5.10.2.zip)**. Ein
 einzelnes PDF: Klicken Sie auf den Namen, um es auf GitHub zu lesen, oder auf
 ⬇, um es herunterzuladen.
 

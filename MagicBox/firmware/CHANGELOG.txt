@@ -1,7 +1,7 @@
 ﻿FIRMWARE CHANGELOG
 ==================
 
-Firmware for the ESP32 box: serial_wifi_v2_5_0, which drives all four
+Firmware for the ESP32 box: serial_wifi_v2_5_1, which drives all four
 sensors, the optional soil, gas and particle sensors, and talks to the application over both USB and WiFi. Newest version
 first.
 
@@ -9,6 +9,48 @@ Until 25 September 2026 there was also a USB-only variant, serial_only
 (1.x, last v1.3.4), whose versions advanced in step with the WiFi firmware;
 the older entries below still say when a change applied to it. It is no
 longer shipped.
+
+v2.5.1 — 9 November 2026
+------------------------
+
+Written on BOX_2CD1 and BOX_CC9B on 9 November 2026.
+
+Fixed:
+
+  - A box on WiFi stays connected all day. At INCDFP a box would stop
+    sending after a few minutes and never come back until it was switched
+    off and on. Two things went wrong. When the network was slow, the box
+    froze for 10 to 20 seconds at a time trying to push its data out, so
+    the application heard nothing and closed the connection. And when the
+    router then dropped the box, the box did not rejoin: the ESP32 software
+    only rejoins by itself for some kinds of drop. The box now rejoins the
+    network by itself whenever the ESP32 software has given up (after 15
+    and 30 seconds, then every minute), without interrupting a join
+    already under way, and never
+    freezes on a slow network: while the network is backed up it skips a
+    few motion readings instead of stopping, and after 10 seconds with
+    nothing getting through it reopens the connection.
+  - **Over WiFi the temperature, humidity, pressure and CO₂ change every
+    second again, as over USB.** The first build of this version showed new
+    values only every 5 to 10 seconds on WiFi: when the network was slow it
+    skipped the once-a-second sensor packet as readily as the 50 motion
+    readings sent each second, so most of them were lost. Now only motion
+    readings are ever skipped; the sensor packet, the box's name and
+    sensor list, and its answers to commands always go, at worst a little
+    late. The motion readings also leave in groups, ten times a second
+    instead of fifty, which loads a busy network far less.
+  - The box joins the network as 802.11b/g, not 802.11n. The INCDFP
+    access point kept throwing a box out (reason 34: its frames were not
+    acknowledged) even with a strong signal (-50 dBm): twice in the first
+    three minutes with 802.11n, not once in fifteen minutes with b/g. A box
+    sends about 5 kB/s, far below what 802.11g carries.
+  - The WiFi power saving of the ESP32 is off. The boxes run from USB, and
+    the power saving delays the replies a fast data stream needs.
+
+Changed:
+
+  - The USB log says why the box lost the network (reason number) and how
+    strong the signal is (dBm), so a bad spot in the room can be found.
 
 v2.5.0 — 7 November 2026
 ------------------------
