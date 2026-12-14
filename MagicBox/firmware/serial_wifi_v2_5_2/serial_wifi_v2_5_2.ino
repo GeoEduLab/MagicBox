@@ -53,6 +53,8 @@
  *   INFO                print the header lines again
  *   SGP_BASELINE CLEAR  forget the SGP30 baseline kept in the box (after
  *                       a week or more unpowered, or a new sensor)
+ *   HOTPLUG             print, on USB only, which sensors are running and
+ *                       how long the search for the missing ones takes
  * The mounting is kept in the box (NVS namespace "magicbox_hw"), survives
  * power-off and reflashing, and is NOT erased by the BOOT-button WiFi reset.
  *
@@ -77,6 +79,20 @@
  *          wall or a hand within ~35 cm above the lens); then
  *          "PM_OBS": 1 is sent instead (2.4.4), and nothing when clear.
  *   50 Hz  {"id":"BOX_XXXX","ts_ms":N,"imu_hz":50,"imu":[[ax,ay,az,gx,gy,gz]]}
+ *
+ * Sensors plugged in or pulled out while the box runs (2.5.2):
+ *   Once a second the box asks, on the I2C bus, only the addresses of the
+ *   sensors it does NOT have (a sensor that works is never touched). One
+ *   that answers twice in a row (a connector being pushed in bounces) is
+ *   started, and the header lines are sent again with the new SENSORS:
+ *   list. A sensor that stops answering (2 readings in a row at 1 Hz,
+ *   0.5 s for the motion sensor, 12 s without a result for the SCD41) is
+ *   left out of the packets at once, the headers are sent again, and it
+ *   is looked for like any missing sensor. A connector pushed in live can
+ *   hold SDA or SCL low: the box then clocks the bus free (9 pulses +
+ *   STOP) and restarts it; nothing waits on a stuck bus. The BMV080 is
+ *   looked for at power-up only (its driver stops the box for 1-2 s).
+ *   The data lines and the meaning of every key are those of 2.5.1.
  *
  * TCP connect is non-blocking (the loop keeps streaming while the
  * handshake is pending) and backs off 5 → 10 → 20 → 40 → 60 s after
@@ -120,6 +136,7 @@
 #include <NOxGasIndexAlgorithm.h>
 #include <lwip/sockets.h>   // non-blocking TCP connect (socket/fcntl/select)
 #include <esp_netif.h>      // DHCP option 114: captive-portal address
+#include <driver/gpio.h>    // gpio_get_level: SDA/SCL read while Wire owns them
 
 // ── Firmware version ────────────────────────────────────────────
 // 2.0.0  serial + WiFi dual transport (based on serial_only 1.2.0)
@@ -200,7 +217,27 @@
 //        (boxes run on USB).
 //        Joins as 802.11b/g only: the INCDFP access point kept dropping
 //        boxes on 802.11n (reason 34, frames not ACKed) at -50 dBm.
-#define FW_VERSION "2.5.1"
+// 2.5.2  Sensors plugged in while the box runs (2026-12-14). Until now
+//        the box looked for its sensors at power-up only: a sensor
+//        plugged in later did nothing until the USB lead was pulled and
+//        put back. Now the missing sensors are looked for once a second
+//        (address-only probes, ~0.2 ms each, one address per pass of
+//        the loop and only right after a motion sample); one that answers
+//        twice in a row is started without waiting (the BME280 and the
+//        SCD41 in steps, where the libraries wait 120 and 500 ms) and
+//        the header lines are sent again. A sensor pulled out is left
+//        out of the packets (no frozen values), announced the same way
+//        and looked for again; before, the soil and gas sensors were
+//        switched off until the next reset and the light and T/H/P
+//        values could freeze or turn to nonsense. A bus held low by a
+//        connector going in is clocked free and restarted; every I2C
+//        transaction gives up after 20 ms (50 before). The SCD41 is
+//        asked again every second when its 5 s result is not ready
+//        (before: 5 s later). A motion sensor that lost power for a
+//        moment (it comes back asleep, reading all zeros) is started
+//        again. BMV080: at power-up only, as before. Data lines and
+//        keys unchanged.
+#define FW_VERSION "2.5.2"
 
 // ── Provisioning ────────────────────────────────────────────────
 #define AP_PREFIX        "MagicBox-"      // AP SSID = prefix + last 4 of device ID
@@ -281,7 +318,7 @@ char DEVICE_ID[12];
 #endif
 
 #if HAS_BME280
-  Adafruit_BME280 bme;
+  // The instance (HotBME280 bme) is declared with the hot-plug code below.
   bool bme_ok = false;
 #endif
 
@@ -385,6 +422,97 @@ struct LineIn { String buf; unsigned long t_last; };
   // Defines getArduinoLoopTaskStackSize(), so it must come after the
   // types above or the builder's prototypes land before them.
   SET_LOOP_TASK_STACK_SIZE(60 * 1024);
+#endif
+
+// ── Sensors plugged in or pulled out while the box runs (2.5.2) ──
+#define I2C_SDA              21
+#define I2C_SCL              22
+#define I2C_TIMEOUT_MS       20     // one transaction waits this long at most:
+                                    // one motion-sample period (core default 50)
+#define I2C_TIMEOUT_BMV_MS   50     // the BMV080 driver reads long blocks
+#define HOTPLUG_MS         1000UL   // the missing sensors are asked this often
+#define HOTPLUG_ANSWERS       2     // answers in a row before a sensor is started
+#define HOTPLUG_RETRY_MS  10000UL   // answered but did not start: ask again after
+#define GONE_READS            2     // failed 1 Hz readings in a row = pulled out
+#define IMU_GONE_READS       25     // failed 50 Hz readings in a row (0.5 s)
+#define SCD_RETRY_MS       1000UL   // SCD41 result not ready: ask again after
+#define SCD_STALE_MS       8000UL   // a CO2 value older than this is not sent
+#define SCD_GONE_MS       12000UL   // no SCD41 result this long (2 cycles) = gone
+#define BUS_STUCK_MS          3UL   // SDA or SCL low this long between transactions
+#define BUS_RETRY_MS        100UL   // a stuck bus is clocked free this often
+#define BUS_DEAD_MS        2000UL   // stuck this long: every sensor is left out
+
+enum { HP_VEML, HP_BME, HP_MPU, HP_SCD, HP_SOIL, HP_SGP30, HP_SGP41, HP_COUNT };
+static const char* const HP_NAME[HP_COUNT] = {
+  "VEML7700", "BME280", "MPU6500", "SCD41", "SOIL", "SGP30", "SGP41" };
+// The addresses asked, one per pass of the loop (the same ones the
+// power-up search uses).
+struct HpAddr { uint8_t id, addr; };
+static const HpAddr HP_ADDRS[] = {
+  { HP_VEML, 0x10 }, { HP_BME, 0x76 }, { HP_BME, 0x77 }, { HP_MPU, 0x68 },
+  { HP_SCD, 0x62 },  { HP_SOIL, 0x36 }, { HP_SOIL, 0x37 }, { HP_SOIL, 0x38 },
+  { HP_SOIL, 0x39 }, { HP_SGP30, 0x58 }, { HP_SGP41, 0x59 },
+};
+#define HP_ADDR_COUNT (sizeof(HP_ADDRS) / sizeof(HP_ADDRS[0]))
+static uint8_t       hp_seen[HP_ADDR_COUNT];   // answers in a row, per address
+// addr: who answered; phase: start-up step (0 = none); t: when the step
+// began, or when a start failed (failed = true).
+struct HpSlot { uint8_t addr, phase; bool failed; unsigned long t; };
+static HpSlot        hp[HP_COUNT];
+static int8_t        hp_init = -1;          // sensor being started, -1 = none
+static uint8_t       hp_idx  = HP_ADDR_COUNT;   // next address in this round
+static unsigned long t_hp    = 0;           // start of the last round
+static uint8_t       imu_restarts = 0;      // in-place restarts without a good read
+static bool          sensors_dirty = false; // list changed: send the headers again
+static unsigned long hp_probe_max_us = 0, hp_step_max_us = 0;   // HOTPLUG command
+// I2C bus watch: both lines must be high between two transactions.
+static bool          bus_watch = true, bus_low = false, bus_stuck = false,
+                     bus_dead = false;
+static unsigned long t_bus_low = 0, t_bus_try = 0, bus_stuck_count = 0;
+static uint8_t       veml_fail = 0, bme_fail = 0, imu_fail = 0, soil_fail = 0;
+static bool          veml_plain = false;    // VEML7700 started by hot-plug:
+                                            // its registers are written directly
+static unsigned long t_bme_start = 0;       // BME280 started: first sample 150 ms on
+static unsigned long t_scd_data  = 0;       // last SCD41 result
+static unsigned long scd_wait    = 5000;    // SCD_MS, or SCD_RETRY_MS when not ready
+
+#if HAS_BME280
+// The library's begin() waits 120 ms (reset, calibration, first sample).
+// A sensor plugged in while the box runs is started in two short steps
+// instead, so the 50 Hz motion stream goes on.
+class HotBME280 : public Adafruit_BME280 {
+ public:
+  // Step 1 (~1.5 ms): the chip ID, then a soft reset.
+  bool attach(uint8_t addr) {
+    if (i2c_dev) delete i2c_dev;
+    i2c_dev = new Adafruit_I2CDevice(addr, &Wire);
+    if (!i2c_dev->begin()) return false;
+    _sensorID = read8(BME280_REGISTER_CHIPID);
+    if (_sensorID != 0x60) return false;
+    write8(BME280_REGISTER_SOFTRESET, 0xB6);
+    return true;
+  }
+  // Step 2 (10 ms later, ~12 ms): calibration, then the box's sampling.
+  // 0 = the chip is still copying its calibration, 1 = measuring.
+  int8_t finish() {
+    if (isReadingCalibration()) return 0;
+    readCoefficients();
+    boxSampling();
+    return 1;
+  }
+  void boxSampling() {
+    setSampling(MODE_NORMAL, SAMPLING_X1, SAMPLING_X1, SAMPLING_X1,
+                FILTER_X2, STANDBY_MS_1000);
+  }
+  // One register read (~0.5 ms): the sensor answers AND is still in
+  // normal mode (after a power dip it answers, but asleep).
+  bool alive() {
+    uint8_t reg = BME280_REGISTER_CONTROL, v = 0;
+    if (!i2c_dev || !i2c_dev->write_then_read(&reg, 1, &v, 1)) return false;
+    return (v & 0x03) == 0x03;
+  }
+};
+HotBME280 bme;
 #endif
 
 Preferences prefs;
@@ -518,7 +646,9 @@ static void mpuWrite(uint8_t reg, uint8_t val) {
 }
 
 // ── MPU-6500: probe and configure ───────────────────────────────
-static bool mpuInit() {
+// In two parts with 10 ms between them, so that a sensor plugged in
+// while the box runs can be started without a delay() (2.5.2).
+static bool mpuWake() {
   Wire.beginTransmission(MPU_ADDR);
   Wire.write(MPU_WHO_AM_I);
   Wire.endTransmission(false);
@@ -528,7 +658,10 @@ static bool mpuInit() {
   // 0x68 = MPU-6050/6500, 0x70 = MPU-6500 variant, 0x19 = some clones
   if (who != 0x68 && who != 0x70 && who != 0x19) return false;
   mpuWrite(MPU_PWR_MGMT, 0x01);   // wake; use PLL with X-gyro
-  delay(10);
+  return true;
+}
+
+static void mpuConfigure() {
   mpuWrite(MPU_GYRO_CFG,  0x08);  // ±500°/s  → 65.5 LSB/°/s (FCHOICE_B=00: DLPF on)
   mpuWrite(MPU_ACCEL_CFG, 0x10);  // ±8g      → 4096 LSB/g
   // Anti-alias: we sample at 50 Hz (Nyquist 25 Hz), but out of reset the
@@ -537,6 +670,12 @@ static bool mpuInit() {
   // Re-applied on every (re)init, so a recovered IMU keeps the filter.
   mpuWrite(MPU_CONFIG,     0x04); // gyro  DLPF_CFG=4   → 20 Hz BW, ~10 ms delay
   mpuWrite(MPU_ACCEL_CFG2, 0x04); // accel A_DLPF_CFG=4 → 21 Hz BW, ~12 ms delay
+}
+
+static bool mpuInit() {           // power-up: the same, with the wait in between
+  if (!mpuWake()) return false;
+  delay(10);
+  mpuConfigure();
   return true;
 }
 
@@ -577,11 +716,50 @@ static unsigned long veml_t_ready = 0;   // first millis() with a valid result
 // Last valid reading, re-sent in every 1 Hz packet (as for the SCD41).
 static struct { float lux; long white, raw; bool ok; } c_veml = {0, 0, 0, false};
 
+// Plain register access (16 bit, low byte first). Reads go this way
+// since 2.5.2: the library's readALS() cannot say "no answer", and a
+// sensor pulled out then read as 65535 counts = full sunlight.
+#define VEML_ADDR      0x10
+#define VEML_REG_CONF  0x00   // bit 0 = shut down, 6-9 = integration, 11-12 = gain
+#define VEML_REG_PSM   0x03   // power saving
+#define VEML_REG_ALS   0x04
+#define VEML_REG_WHITE 0x05
+static bool vemlRead16(uint8_t reg, uint16_t* v) {
+  Wire.beginTransmission(VEML_ADDR);
+  Wire.write(reg);
+  Wire.endTransmission(false);
+  if (Wire.requestFrom((uint8_t)VEML_ADDR, (uint8_t)2, (uint8_t)true) != 2) return false;
+  uint8_t lo = Wire.read(), hi = Wire.read();
+  *v = (uint16_t)(hi << 8 | lo);
+  return true;
+}
+static bool vemlWrite16(uint8_t reg, uint16_t v) {
+  Wire.beginTransmission(VEML_ADDR);
+  Wire.write(reg);
+  Wire.write((uint8_t)v);
+  Wire.write((uint8_t)(v >> 8));
+  return Wire.endTransmission() == 0;
+}
+static uint16_t vemlConf(uint8_t rung) {      // switched on, no interrupt
+  return (uint16_t)((VEML_LADDER[rung].gain & 0x03) << 11 |
+                    (VEML_LADDER[rung].it   & 0x0F) << 6);
+}
+// The sensor answers AND is switched on (after a power dip it answers,
+// but shut down).
+static bool vemlAlive() {
+  uint16_t conf;
+  return vemlRead16(VEML_REG_CONF, &conf) && !(conf & 0x0001);
+}
+
 static void vemlSetRung(uint8_t rung, unsigned long now) {
   uint16_t old_ms = VEML_LADDER[veml_rung].it_ms;
   veml_rung = rung;
-  veml.setGain(VEML_LADDER[rung].gain);
-  veml.setIntegrationTime(VEML_LADDER[rung].it, false);   // false: no delay()
+  if (veml_plain) {               // started by hot-plug: no library objects
+    vemlWrite16(VEML_REG_CONF, vemlConf(rung));
+  } else {
+    veml.setGain(VEML_LADDER[rung].gain);
+    veml.setIntegrationTime(VEML_LADDER[rung].it, false);   // false: no delay()
+  }
   // Let the cycle started with the old setting finish, then allow two
   // new integration times (the library's own "wait 2 × IT" margin).
   veml_t_ready = now + old_ms + 2UL * VEML_LADDER[rung].it_ms;
@@ -610,9 +788,13 @@ static float vemlCorrect(float lux) {
 // Call from loop(): cheap unless a fresh result is due.
 static void vemlService(unsigned long now) {
   if (!veml_ok || (long)(now - veml_t_ready) < 0) return;
-  uint16_t als   = veml.readALS(false);     // false: read now, no delay()
-  uint16_t white = veml.readWhite(false);
   const VemlRung& r = VEML_LADDER[veml_rung];
+  uint16_t als = 0, white = 0;
+  if (!vemlRead16(VEML_REG_ALS, &als) || !vemlRead16(VEML_REG_WHITE, &white)) {
+    // No answer: nothing is kept; the 1 Hz check decides if it is gone.
+    veml_t_ready = now + r.it_ms;
+    return;
+  }
 
   if (als > VEML_HIGH && veml_rung > 0) {                 // too bright
     uint8_t down = (als >= VEML_SAT && veml_rung >= 2) ? 2 : 1;
@@ -680,15 +862,40 @@ static uint8_t bmvProbe() {
 }
 #endif
 
-// ── MPU-6500: bus + sensor recovery ─────────────────────────────
+// ── I2C: start the bus the way the box uses it ──────────────────
+// 100 kHz, NOT 400: the SCD41 supports max 100 kHz I2C (Sensirion
+// datasheet) — at 400 kHz it corrupts the shared bus and the MPU
+// "disappears". 100 kHz still leaves plenty for 50 Hz IMU reads
+// (14 bytes ≈ 2 ms per read). A transaction that cannot finish (bus
+// held low) gives up after I2C_TIMEOUT_MS.
+static void i2cStart() {
+  Wire.begin(I2C_SDA, I2C_SCL);
+  Wire.setClock(100000);
+  Wire.setTimeOut(I2C_TIMEOUT_MS);
+}
+
+// Address-only write: does anything answer there? ~0.2 ms either way.
+static bool i2cPing(uint8_t addr) {
+  Wire.beginTransmission(addr);
+  return Wire.endTransmission() == 0;
+}
+
+// Free the bus and start it again (~1 ms, no waiting): Wire off, 9
+// clocks + STOP by hand, Wire on. The same sequence the crossed BMV080
+// has used on every driver call since 2.4.3.
+static void i2cBusReset() {
+  Wire.end();
+  i2cBusUnstick();
+  i2cStart();
+}
+
+// ── MPU-6500: bus + sensor recovery (power-up retries) ──────────
 // Unstick the bus first (9-clock), then hard-reset Wire and re-init.
-// Caller limits to 30 attempts before disabling the IMU permanently.
 static bool mpuRecover() {
   i2cBusUnstick();
   Wire.end();
   delay(5);
-  Wire.begin(21, 22);
-  Wire.setClock(100000);
+  i2cStart();
   return mpuInit();
 }
 
@@ -701,8 +908,12 @@ static bool mpuRead(float out[6]) {
   Wire.endTransmission(false);
   Wire.requestFrom((uint8_t)MPU_ADDR, (uint8_t)14, true);
   if (Wire.available() < 14) return false;
-  uint8_t b[14];
-  for (int i = 0; i < 14; i++) b[i] = Wire.read();
+  uint8_t b[14], any = 0;
+  for (int i = 0; i < 14; i++) { b[i] = Wire.read(); any |= b[i]; }
+  // All 14 bytes zero: the chip is asleep (it lost power for a moment, as
+  // when another sensor is plugged in). Gravity alone rules this out for
+  // a running sensor. Counted as a failed read, so it is started again.
+  if (!any) return false;
   out[0] = (float)((int16_t)(b[0]  << 8 | b[1]))  / 4096.0f;
   out[1] = (float)((int16_t)(b[2]  << 8 | b[3]))  / 4096.0f;
   out[2] = (float)((int16_t)(b[4]  << 8 | b[5]))  / 4096.0f;
@@ -762,6 +973,375 @@ static void sgp41Comp(float t, float h, uint16_t comp[2]) {
 }
 #endif
 
+// ── Hot-plug: sensors found and lost while the box runs (2.5.2) ──
+static void listAdd(String& list, const char* keys) {
+  if (list.length()) list += ",";
+  list += keys;
+}
+
+// The SENSORS: list, in the order used since 2.0.
+static void buildSensorList() {
+  String s;
+  #if HAS_VEML7700
+  if (veml_ok)  listAdd(s, "LUX,WHITE,RAW");
+  #endif
+  #if HAS_BME280
+  if (bme_ok)   listAdd(s, "T,H,P,ALT");
+  #endif
+  #if HAS_MPU6500
+  if (mpu_ok)   listAdd(s, "AX,AY,AZ,GX,GY,GZ");
+  #endif
+  #if HAS_SCD41
+  if (scd41_ok) listAdd(s, "CO2,TEMP_SCD,HUM_SCD");
+  #endif
+  #if HAS_SOIL
+  if (soil_ok)  listAdd(s, "SOIL,SOIL_T");
+  #endif
+  #if HAS_SGP30
+  if (sgp_ok)   listAdd(s, "TVOC,ECO2");
+  #endif
+  #if HAS_SGP41
+  if (sgp41_ok) listAdd(s, "VOC_IDX,NOX_IDX");
+  #endif
+  #if HAS_BMV080
+  if (bmv_ok)   listAdd(s, "PM1,PM25,PM10");
+  #endif
+  SENSOR_LIST = s;
+}
+
+// true = running (or not compiled in: then it is never looked for).
+static bool hpPresent(uint8_t id) {
+  switch (id) {
+    #if HAS_VEML7700
+    case HP_VEML:  return veml_ok;
+    #endif
+    #if HAS_BME280
+    case HP_BME:   return bme_ok;
+    #endif
+    #if HAS_MPU6500
+    case HP_MPU:   return mpu_ok;
+    #endif
+    #if HAS_SCD41
+    case HP_SCD:   return scd41_ok;
+    #endif
+    #if HAS_SOIL
+    case HP_SOIL:  return soil_ok;
+    #endif
+    #if HAS_SGP30
+    case HP_SGP30: return sgp_ok;
+    #endif
+    #if HAS_SGP41
+    case HP_SGP41: return sgp41_ok;
+    #endif
+  }
+  return true;
+}
+
+// A sensor stopped answering: nothing of it is sent any more (no frozen
+// values), the headers go out again, and it is looked for like any
+// missing sensor.
+static void sensorGone(uint8_t id) {
+  switch (id) {
+    #if HAS_VEML7700
+    case HP_VEML:  veml_ok = false; c_veml.ok = false; veml_fail = 0; break;
+    #endif
+    #if HAS_BME280
+    case HP_BME:   bme_ok = false; bme_fail = 0; break;
+    #endif
+    #if HAS_MPU6500
+    case HP_MPU:   mpu_ok = false; imu_fail = 0; break;
+    #endif
+    #if HAS_SCD41
+    case HP_SCD:   scd41_ok = false; c_scd.ok = false; break;
+    #endif
+    #if HAS_SOIL
+    case HP_SOIL:  soil_ok = false; soil_fail = 0; break;
+    #endif
+    #if HAS_SGP30
+    case HP_SGP30: sgp_ok = false; sgp_fail = 0; break;
+    #endif
+    #if HAS_SGP41
+    case HP_SGP41: sgp41_ok = false; sgp41_pending = 0; sgp41_fail = 0; break;
+    #endif
+    default: return;
+  }
+  hp[id] = HpSlot();
+  sensors_dirty = true;
+  Serial.printf("[HOTPLUG] %s stopped answering: left out until it answers again\n",
+                HP_NAME[id]);
+}
+
+// One start-up step of a sensor that answered twice. Never waits: a step
+// that needs time comes back later (0). 1 = running, -1 = did not start.
+// The longest step is the SGP30's first (~21 ms, the library's two 10 ms
+// waits); steps run right after a motion sample, so none is lost.
+static int8_t hpStep(uint8_t id, unsigned long now) {
+  HpSlot& h = hp[id];
+  switch (id) {
+
+    #if HAS_VEML7700
+    case HP_VEML:                       // two register writes, ~0.6 ms
+      if (!vemlWrite16(VEML_REG_PSM, 0x0000)) return -1;
+      veml_plain = true;
+      veml_rung  = VEML_START;
+      if (!vemlWrite16(VEML_REG_CONF, vemlConf(VEML_START))) return -1;
+      veml_t_ready = now + 2UL * VEML_LADDER[VEML_START].it_ms + 5;
+      c_veml.ok = false;
+      veml_fail = 0;
+      veml_ok   = true;
+      return 1;
+    #endif
+
+    #if HAS_BME280
+    case HP_BME:
+      if (h.phase == 1) {               // chip ID + soft reset, ~1.5 ms
+        if (!bme.attach(h.addr)) return -1;
+        h.phase = 2; h.t = now;
+        return 0;
+      }
+      if (now - h.t < 10) return 0;     // the chip wakes up
+      {
+        int8_t r = bme.finish();        // calibration + sampling, ~12 ms
+        if (r == 0) return (now - h.t > 200) ? -1 : 0;
+      }
+      t_bme_start = now;                // first sample 150 ms from now
+      bme_fail = 0;
+      bme_ok   = true;
+      return 1;
+    #endif
+
+    #if HAS_MPU6500
+    case HP_MPU:
+      if (h.phase == 1) {               // WHO_AM_I + wake, ~1 ms
+        if (!mpuWake()) return -1;
+        h.phase = 2; h.t = now;
+        return 0;
+      }
+      if (now - h.t < 10) return 0;
+      mpuConfigure();                   // four register writes, ~1.5 ms
+      imu_fail = 0;
+      imu_restarts = 0;
+      t_imu    = now;
+      mpu_ok   = true;                  // mpuRead() applies IMU_MOUNT as always
+      return 1;
+    #endif
+
+    #if HAS_SCD41
+    case HP_SCD:
+      // The library's begin() waits 500 ms after "stop measuring". Here
+      // the stop is sent first (the sensor may still be measuring if it
+      // never lost power) and the rest follows 500 ms later, ~10 ms.
+      if (h.phase == 1) {
+        // Must be acknowledged: it also clears the library's own "is
+        // measuring" flag, without which begin() refuses to start.
+        if (!scd41.stopPeriodicMeasurement(0)) return (now - h.t > 200) ? -1 : 0;
+        h.phase = 2; h.t = now;
+        return 0;
+      }
+      if (now - h.t < 500) return 0;
+      if (!scd41.begin(Wire, true, true, true, true)) return -1;
+      c_scd.ok   = false;
+      t_scd      = now;
+      t_scd_data = now;
+      scd_wait   = SCD_MS;
+      scd41_ok   = true;
+      return 1;
+    #endif
+
+    #if HAS_SOIL
+    case HP_SOIL:                       // no reset: it has just powered up; ~12 ms
+      // (A chip that answers there but is not a seesaw costs ~100 ms, the
+      // library's ten tries, then is asked again only after 10 s.)
+      if (!soil.begin(h.addr, -1, false)) return -1;
+      soil_addr = h.addr;
+      soil_fail = 0;
+      soil_ok   = true;
+      return 1;
+    #endif
+
+    #if HAS_SGP30
+    case HP_SGP30:
+      if (h.phase == 1) {               // serial number + feature set, ~21 ms
+        if (!sgp.begin(&Wire, false)) return -1;
+        h.phase = 2;
+        return 0;
+      }
+      if (h.phase == 2) {               // IAQ_init, ~10 ms
+        if (!sgp.IAQinit()) return -1;
+        h.phase = 3;
+        return 0;
+      }
+      {                                 // baseline kept in the box, ~12 ms
+        Preferences hw;
+        hw.begin(HW_NAMESPACE, true);
+        uint16_t be = hw.getUShort(HW_KEY_SGP_ECO2, 0);
+        uint16_t bt = hw.getUShort(HW_KEY_SGP_TVOC, 0);
+        hw.end();
+        if (be && bt) sgp.setIAQBaseline(be, bt);
+      }
+      t_sgp_start = now;
+      t_sgp_hum   = 0;
+      sgp_fail    = 0;
+      sgp_ok      = true;
+      return 1;
+    #endif
+
+    #if HAS_SGP41
+    case HP_SGP41: {
+      uint16_t w[3];
+      if (h.phase == 1) {               // ask for the serial number
+        if (!sgp41Send(SGP41_CMD_SERIAL, nullptr, 0)) return -1;
+        h.phase = 2; h.t = now;
+        return 0;
+      }
+      if (h.phase == 2) {               // read it, start the self-test
+        if (now - h.t < 2) return 0;
+        if (!sgp41Read(w, 3)) return -1;
+        if (!sgp41Send(SGP41_CMD_TEST, nullptr, 0)) return -1;
+        h.phase = 3; h.t = now;
+        return 0;
+      }
+      if (now - h.t < 330) return 0;    // the self-test takes 320 ms
+      if (!sgp41Read(w, 1) || (w[0] & 0x0F) != 0) return -1;
+      voc_algo.reset();                 // a sensor just powered: start over
+      nox_algo.reset();
+      sgp41_cond    = SGP41_COND_S;
+      sgp41_pending = 0;
+      sgp41_fail    = 0;
+      sgp41_ok      = true;
+      return 1;
+    }
+    #endif
+  }
+  return -1;
+}
+
+// Called from loop() when nothing else used the bus in this pass.
+static void hotplugService(unsigned long now) {
+  if (bus_stuck || bus_low) return;
+  #if HAS_MPU6500
+  // Only right after a motion sample: the next one is 20 ms away, and no
+  // probe or start-up step takes that long.
+  if (mpu_ok && now - t_imu > 2) return;
+  #endif
+
+  if (hp_init >= 0) {                   // a sensor is being started
+    uint8_t id = (uint8_t)hp_init;
+    unsigned long u0 = micros();
+    int8_t r = hpStep(id, now);
+    unsigned long us = micros() - u0;
+    if (us > hp_step_max_us) {
+      hp_step_max_us = us;
+      if (us > 5000)
+        Serial.printf("[HOTPLUG] %s start-up step took %lu us\n", HP_NAME[id], us);
+    }
+    if (r == 0) return;
+    hp_init = -1;
+    hp[id].phase = 0;
+    if (r > 0) {
+      sensors_dirty = true;
+      Serial.printf("[HOTPLUG] %s plugged in: started\n", HP_NAME[id]);
+    } else {
+      hp[id].failed = true;
+      hp[id].t      = now;
+      Serial.printf("[HOTPLUG] %s answers at 0x%02X but did not start: "
+                    "next try in %lu s\n", HP_NAME[id], hp[id].addr,
+                    HOTPLUG_RETRY_MS / 1000);
+    }
+    return;
+  }
+
+  if (hp_idx >= HP_ADDR_COUNT) {        // a new round once a second
+    if (now - t_hp < HOTPLUG_MS) return;
+    t_hp   = now;
+    hp_idx = 0;
+  }
+  uint8_t k  = hp_idx++;                // one address per pass of the loop
+  uint8_t id = HP_ADDRS[k].id;
+  HpSlot& h  = hp[id];
+  if (hpPresent(id)) { hp_seen[k] = 0; return; }   // working: never touched
+  if (h.failed) {
+    if (now - h.t < HOTPLUG_RETRY_MS) return;
+    h.failed = false;
+  }
+  unsigned long u0 = micros();
+  bool answered = i2cPing(HP_ADDRS[k].addr);       // address only, ~0.2 ms
+  unsigned long us = micros() - u0;
+  if (us > hp_probe_max_us + 200) {
+    hp_probe_max_us = us;
+    if (us > 1500)
+      Serial.printf("[HOTPLUG] asking 0x%02X (%s) took %lu us\n",
+                    HP_ADDRS[k].addr, HP_NAME[id], us);
+  }
+  if (!answered) { hp_seen[k] = 0; return; }
+  if (++hp_seen[k] < HOTPLUG_ANSWERS) return;      // must answer twice in a row
+  hp_seen[k] = 0;
+  h.addr  = HP_ADDRS[k].addr;
+  h.phase = 1;
+  h.t     = now;
+  hp_init = (int8_t)id;
+}
+
+// ── I2C bus watch ───────────────────────────────────────────────
+// Between two transactions SDA and SCL are both high. A connector pushed
+// in while the box runs can hold one low; every transaction would then
+// wait for its timeout. So the lines are looked at on every pass of the
+// loop: low for 3 ms = stuck. The bus is then clocked free and restarted
+// (~1 ms, again every 100 ms while it stays low) and no sensor is read
+// until both lines are high; USB, WiFi and the 1 Hz packet go on.
+static bool busLinesHigh() {
+  return gpio_get_level((gpio_num_t)I2C_SDA) && gpio_get_level((gpio_num_t)I2C_SCL);
+}
+
+static void busService(unsigned long now) {
+  if (!bus_watch) return;
+  if (busLinesHigh()) {
+    if (bus_stuck) {
+      Serial.printf("[I2C] bus free again after %lu ms\n", now - t_bus_low);
+      #if HAS_BMV080
+      t_bmv_data = now;     // not served meanwhile: its 30 s start afresh
+      #endif
+    }
+    bus_low = bus_stuck = bus_dead = false;
+    return;
+  }
+  if (!bus_low) { bus_low = true; t_bus_low = now; return; }
+  if (!bus_stuck) {
+    if (now - t_bus_low < BUS_STUCK_MS) return;
+    bus_stuck = true;
+    bus_stuck_count++;
+    t_bus_try = now - BUS_RETRY_MS;
+    Serial.println("[I2C] SDA or SCL held low: freeing the bus");
+  }
+  // Every 100 ms at first; once a second after 2 s (a faulty module left
+  // plugged in must not have the bus restarted ten times a second all day).
+  if (now - t_bus_try >= (bus_dead ? 1000UL : BUS_RETRY_MS)) {
+    t_bus_try = now;
+    i2cBusReset();
+  }
+  if (!bus_dead && now - t_bus_low >= BUS_DEAD_MS) {
+    bus_dead = true;
+    Serial.println("[I2C] bus held low for 2 s: no sensor can be read");
+    for (uint8_t id = 0; id < HP_COUNT; id++)
+      if (hpPresent(id)) sensorGone(id);
+    if (hp_init >= 0) { hp[hp_init] = HpSlot(); hp_init = -1; }
+    memset(hp_seen, 0, sizeof(hp_seen));
+  }
+}
+
+static void hotplugReport() {           // HOTPLUG command, USB only
+  Serial.printf("[HOTPLUG] fw %s, sensors: %s\n", FW_VERSION,
+                SENSOR_LIST.length() ? SENSOR_LIST.c_str() : "NONE");
+  for (uint8_t id = 0; id < HP_COUNT; id++)
+    Serial.printf("[HOTPLUG]   %-8s %s\n", HP_NAME[id],
+                  hpPresent(id) ? "running"
+                  : hp_init == (int8_t)id ? "starting"
+                  : hp[id].failed ? "answers, did not start" : "missing");
+  Serial.printf("[HOTPLUG] slowest probe %lu us, slowest start-up step %lu us, "
+                "bus stuck %lu times%s\n", hp_probe_max_us, hp_step_max_us,
+                bus_stuck_count, bus_watch ? "" : " (bus watch off)");
+}
+
 // ── Commands (USB serial and the WiFi link) ─────────────────────
 static void queueHeaders() {      // headers on the WiFi link, through the queue
   StringPrint sp(tcp_out);
@@ -789,6 +1369,8 @@ static void handleCommand(String cmd) {
     sendLine(String("IMU_MOUNT: ") + (imu_flipped ? "FLIPPED" : "NORMAL"));
   } else if (cmd == "INFO") {
     sendHeadersAll();
+  } else if (cmd == "HOTPLUG") {
+    hotplugReport();
   #if HAS_SGP30
   } else if (cmd == "SGP_BASELINE CLEAR") {
     Preferences hw;
@@ -1293,12 +1875,7 @@ void setup() {
   }
   Serial.printf("[IMU] Sensor mounting: %s\n", imu_flipped ? "FLIPPED" : "NORMAL");
 
-  Wire.begin(21, 22);
-  // 100 kHz, NOT 400: the SCD41 supports max 100 kHz I2C (Sensirion
-  // datasheet) — at 400 kHz it corrupts the shared bus and the MPU
-  // "disappears". 100 kHz still leaves plenty for 50 Hz IMU reads
-  // (14 bytes ≈ 2 ms per read).
-  Wire.setClock(100000);
+  i2cStart();      // 100 kHz on purpose, see i2cStart()
 
   SENSOR_LIST = "";
 
@@ -1348,6 +1925,7 @@ void setup() {
 
   #if HAS_SCD41
     scd41_ok = scd41.begin(Wire);
+    t_scd_data = millis();
     if (scd41_ok) {
       scd41.startPeriodicMeasurement();
       if (SENSOR_LIST.length()) SENSOR_LIST += ",";
@@ -1420,6 +1998,7 @@ void setup() {
 
   #if HAS_BMV080
     // Probe first: the library's begin() would call Wire.begin() again.
+    Wire.setTimeOut(I2C_TIMEOUT_BMV_MS);
     bmv_addr = bmvProbe();
     if (!bmv_addr) {                  // a crossed cable answers only this way
       bmvBus(true);
@@ -1457,6 +2036,7 @@ void setup() {
     } else if (!bmv_addr) {
       Serial.println("[BMV080] not fitted");
     }
+    Wire.setTimeOut(I2C_TIMEOUT_MS);
   #endif
 
   #if HAS_VEML7700
@@ -1467,6 +2047,29 @@ void setup() {
       delay(5);
     }
   #endif
+
+  buildSensorList();        // the same list, from the flags (as after a hot-plug)
+
+  // Bus watch self-check: both lines must read high here. If they read
+  // low while Wire owns them but high as plain inputs, the pins cannot be
+  // read back under Wire and the watch is switched off rather than stop
+  // the sensors. (Really held low: the watch frees the bus in loop().)
+  if (!busLinesHigh()) {
+    delay(5);
+    if (!busLinesHigh()) {
+      Wire.end();
+      pinMode(I2C_SDA, INPUT_PULLUP);
+      pinMode(I2C_SCL, INPUT_PULLUP);
+      delay(1);
+      bool free_as_gpio = digitalRead(I2C_SDA) && digitalRead(I2C_SCL);
+      i2cStart();
+      delay(1);
+      if (free_as_gpio && !busLinesHigh()) {
+        bus_watch = false;
+        Serial.println("[I2C] SDA/SCL cannot be read back under Wire: bus watch off");
+      }
+    }
+  }
 
   sendHeadersTo(Serial);
 
@@ -1496,36 +2099,50 @@ void loop() {
   pollCommands(Serial, serial_in, now);
   if (tcp.connected()) pollCommands(tcp, tcp_in, now);
 
+  // No sensor is read while SDA or SCL is held low (2.5.2): every
+  // transaction would wait for its timeout. busService() frees the bus.
+  busService(now);
+  const bool i2c_ok = !bus_stuck && !bus_low;   // low just now: skip this pass too
+  bool busy_pass = false;     // a slow reading ran: hot-plug waits its turn
+
   #if HAS_VEML7700
-  vemlService(now);   // auto-range: short register reads only, never waits
+  if (i2c_ok) vemlService(now);   // auto-range: short register reads, never waits
   #endif
 
   // ── IMU @ 50 Hz (with self-healing) ───────────────────────────
+  // 0.5 s of failed reads: the bus is restarted (~1 ms). If the sensor
+  // still answers (asleep after a power dip, loose wire) it is started
+  // again on the spot, as since 2.2.3 (12 ms, with nothing to lose: it
+  // was not delivering). If it does not answer, or three restarts in a
+  // row bring no reading, it is left out and the hot-plug search takes
+  // over. (To 2.5.1: 30 tries, then off until the next reset.)
   #if HAS_MPU6500
-  static uint8_t       imu_fail          = 0;
-  static uint8_t       imu_recover_count = 0;
-  static unsigned long t_imu_recover     = 0;
-  if (mpu_ok && now - t_imu >= IMU_MS) {
+  if (mpu_ok && i2c_ok && now - t_imu >= IMU_MS) {
     t_imu = now;
     float v[6];
     if (!mpuRead(v)) {
-      if (imu_fail < 255) imu_fail++;
-      // ~0.5 s of consecutive failures → unstick bus and re-init
-      if (imu_fail >= 25 && now - t_imu_recover >= 1000) {
-        t_imu_recover = now;
-        imu_recover_count++;
-        bool ok = mpuRecover();
-        Serial.printf("[MPU6500] recovery %s (%d/30)\n",
-                      ok ? "OK" : "FAIL", imu_recover_count);
-        if (ok) {
-          imu_fail = 0; imu_recover_count = 0;
-        } else if (imu_recover_count >= 30) {
-          Serial.println("[MPU6500] permanent failure: IMU disabled");
-          mpu_ok = false;
+      if (++imu_fail >= IMU_GONE_READS) {
+        imu_fail = 0;
+        busy_pass = true;
+        i2cBusReset();
+        bool back = imu_restarts < 3 && i2cPing(MPU_ADDR) && mpuInit();
+        Serial.printf("[MPU6500] no reading for 0.5 s: %s\n",
+                      back ? "started again" : "left out");
+        if (back) {
+          imu_restarts++;
+        } else {
+          bool answers = imu_restarts >= 3;
+          imu_restarts = 0;
+          sensorGone(HP_MPU);
+          if (answers) {              // it answers but does not deliver:
+            hp[HP_MPU].failed = true; // try again in 10 s, not every second
+            hp[HP_MPU].t = now;
+          }
         }
       }
     } else {
-      imu_fail = 0; imu_recover_count = 0;
+      imu_fail = 0;
+      imu_restarts = 0;
       String s;
       s.reserve(140);
       s += "{\"id\":\"";    s += DEVICE_ID;
@@ -1545,14 +2162,17 @@ void loop() {
 
   // ── BMV080: serve the driver every 200 ms, keep the last result ─
   #if HAS_BMV080
-  if (bmv_ok && now - t_bmv_serve >= BMV_SERVE_MS) {
+  if (bmv_ok && i2c_ok && now - t_bmv_serve >= BMV_SERVE_MS) {
     t_bmv_serve = now;
+    busy_pass = true;
     float p1, p25, p10;
     unsigned long t0 = millis();
+    Wire.setTimeOut(I2C_TIMEOUT_BMV_MS);
     if (bmv_swapped) bmvBus(true);
     bool got = bmv->getBmv080Data(&p1, &p25, &p10);
     bool obs = got && bmv->ifObstructed();
     if (bmv_swapped) bmvBus(false);
+    Wire.setTimeOut(I2C_TIMEOUT_MS);
     unsigned long took = millis() - t0;
     // The driver reads its FIFO here; a long call delays the 50 Hz IMU.
     // Reported once per new maximum, so the first bench run shows it.
@@ -1569,6 +2189,7 @@ void loop() {
       c_bmv = { p1, p25, p10, obs };
     } else if (now - t_bmv_data >= BMV_DEAD_MS) {
       bmv_ok = false;
+      sensors_dirty = true;       // PM1, PM25, PM10 leave the SENSORS: list
       Serial.println("[BMV080] no result for 30 s: PM sensor off");
     }
   }
@@ -1576,13 +2197,22 @@ void loop() {
 
   // ── SCD41 @ 0.2 Hz (5 s hardware cycle) ───────────────────────
   #if HAS_SCD41
-  if (scd41_ok && now - t_scd >= SCD_MS) {
+  // 5 s after a result; when it is not ready yet, again every second
+  // (2.5.2; before, a miss cost another 5 s). No result for 12 s, two
+  // cycles: the sensor is gone.
+  if (scd41_ok && i2c_ok && now - t_scd >= scd_wait) {
     t_scd = now;
+    busy_pass = true;
     if (scd41.readMeasurement()) {
       c_scd.co2 = scd41.getCO2();
       c_scd.T   = round(scd41.getTemperature() * 10) / 10.0f;
       c_scd.H   = round(scd41.getHumidity()    * 10) / 10.0f;
       c_scd.ok  = true;
+      t_scd_data = now;
+      scd_wait   = SCD_MS;
+    } else {
+      scd_wait = SCD_RETRY_MS;
+      if (now - t_scd_data >= SCD_GONE_MS) sensorGone(HP_SCD);
     }
   }
   #endif
@@ -1590,13 +2220,24 @@ void loop() {
   // ── Slow sensors @ 1 Hz ───────────────────────────────────────
   if (now - t_slow >= SLOW_MS) {
     t_slow = now;
+    busy_pass = true;
     StaticJsonDocument<512> doc;
     doc["id"]    = DEVICE_ID;
     doc["ts_ms"] = now;
     JsonObject d = doc.createNestedObject("data");
 
     #if HAS_VEML7700
-    if (veml_ok && c_veml.ok) {
+    // Still there and switched on? One register read. A miss leaves the
+    // light out of this packet; two in a row = pulled out.
+    if (veml_ok && i2c_ok) {
+      if (vemlAlive()) {
+        veml_fail = 0;
+      } else {
+        c_veml.ok = false;
+        if (++veml_fail >= GONE_READS) sensorGone(HP_VEML);
+      }
+    }
+    if (veml_ok && i2c_ok && c_veml.ok) {
       // Same keys and units as before. lux is now auto-ranged (≈0.004 lx
       // to direct sunlight); white/raw_als stay on the old gain-1/100 ms
       // count scale so files from older firmware remain comparable.
@@ -1610,7 +2251,13 @@ void loop() {
     #endif
 
     #if HAS_BME280
-    if (bme_ok) {
+    // Still there and measuring? The library cannot say "no answer" (a
+    // sensor pulled out read as nonsense), so one register is read first.
+    if (bme_ok && i2c_ok) {
+      if (bme.alive()) bme_fail = 0;
+      else if (++bme_fail >= GONE_READS) sensorGone(HP_BME);
+    }
+    if (bme_ok && i2c_ok && bme_fail == 0 && now - t_bme_start >= 150) {
       float t = bme.readTemperature();
       float h = bme.readHumidity();
       float p = bme.readPressure() / 100.0f;
@@ -1625,30 +2272,53 @@ void loop() {
     }
     #endif
 
+    #if HAS_MPU6500
+    // A motion sensor that lost power for a moment can come back awake
+    // but at its reset ranges (2 g instead of 8 g: a box lying flat would
+    // read 4 g). One register read a second; the settings are written
+    // again when they are not ours. Given up after 3 tries in a row (a
+    // clone that does not read the register back).
+    static uint8_t mpu_cfg_tries = 0;
+    if (mpu_ok && i2c_ok && mpu_cfg_tries < 3) {
+      Wire.beginTransmission(MPU_ADDR);
+      Wire.write(MPU_ACCEL_CFG);
+      Wire.endTransmission(false);
+      if (Wire.requestFrom((uint8_t)MPU_ADDR, (uint8_t)1, true) == 1) {
+        uint8_t cfg = Wire.read();
+        if (cfg == 0x10) {
+          mpu_cfg_tries = 0;
+        } else {
+          mpu_cfg_tries++;
+          mpuWrite(MPU_PWR_MGMT, 0x01);
+          mpuConfigure();
+          Serial.printf("[MPU6500] settings lost (0x%02X): written again\n", cfg);
+        }
+      }
+    }
+    #endif
+
     #if HAS_SOIL
-    if (soil_ok) {
+    if (soil_ok && i2c_ok) {
       // touchRead ~3-5 ms, getTemp ~1 ms: fine inside the 20 ms IMU slot.
-      // 65535 = no answer (after ~25 ms of retries); getTemp has no error
-      // return, hence the range check. A failed read leaves the keys out
-      // of this packet; 10 in a row (sensor unplugged) switch the soil
-      // sensor off until the next reset, so the retries stop costing
-      // IMU time.
-      static uint8_t soil_fail = 0;
-      uint16_t c = soil.touchRead(0);
+      // 65535 = no answer; the address is asked first (0.2 ms), because
+      // touchRead retries for ~25 ms when nothing answers. getTemp has no
+      // error return, hence the range check. A failed read leaves the
+      // keys out of this packet; two in a row = pulled out (2.5.2; before,
+      // 10 in a row switched it off until the next reset).
+      uint16_t c = i2cPing(soil_addr) ? soil.touchRead(0) : 65535;
       if (c != 65535 && c < 4096) {
         soil_fail = 0;
         d["SOIL"] = c;
         float st = soil.getTemp();
         if (st > -40 && st < 85) d["SOIL_T"] = round(st * 10) / 10.0f;
-      } else if (++soil_fail >= 10) {
-        soil_ok = false;
-        Serial.println("[SOIL] no answer 10 s in a row: soil sensor off");
+      } else if (++soil_fail >= GONE_READS) {
+        sensorGone(HP_SOIL);
       }
     }
     #endif
 
     #if HAS_SGP30
-    if (sgp_ok) {
+    if (sgp_ok && i2c_ok) {
       // Absolute humidity (mg/m³) from the BME280, else the SCD41; the
       // set command costs 10 ms, so once a minute is plenty.
       if (now - t_sgp_hum >= SGP_HUM_MS || t_sgp_hum == 0) {
@@ -1666,8 +2336,8 @@ void loop() {
           t_sgp_hum = now;
         }
       }
-      // IAQ_measure takes 12 ms. A failed read leaves the keys out; 10 in
-      // a row (sensor unplugged) switch it off until the next reset.
+      // IAQ_measure takes 12 ms. A failed read leaves the keys out; two
+      // in a row = pulled out (10, then off until the next reset, to 2.5.1).
       if (sgp.IAQmeasure()) {
         sgp_fail = 0;
         if (now - t_sgp_start >= SGP_WARMUP_MS) {
@@ -1688,34 +2358,33 @@ void loop() {
           }
           t_sgp_base = now;
         }
-      } else if (++sgp_fail >= 10) {
-        sgp_ok = false;
-        Serial.println("[SGP30] no answer 10 s in a row: SGP30 off");
+      } else if (++sgp_fail >= GONE_READS) {
+        sensorGone(HP_SGP30);
       }
     }
     #endif
 
     #if HAS_SGP41
-    if (sgp41_ok) {
+    if (sgp41_ok && i2c_ok) {
       // Result of last second's command first (~2 ms on the bus), then
       // the next command. An index of 0 = the algorithm is still in its
-      // 45 s start-up: the key is left out.
+      // 45 s start-up: the key is left out. A second without an answer
+      // leaves the keys out; two in a row = pulled out (2.5.2).
+      bool bad = false;
       if (sgp41_pending) {
         uint16_t raw[2];
         if (sgp41Read(raw, sgp41_pending == 2 ? 2 : 1)) {
-          sgp41_fail = 0;
           int32_t vi = voc_algo.process(raw[0]);
           if (sgp41_pending == 2) {
             int32_t ni = nox_algo.process(raw[1]);
             if (vi > 0) d["VOC_IDX"] = vi;
             if (ni > 0) d["NOX_IDX"] = ni;
           }
-        } else if (++sgp41_fail >= 10) {
-          sgp41_ok = false;
-          Serial.println("[SGP41] no answer 10 s in a row: SGP41 off");
+        } else {
+          bad = true;
         }
       }
-      if (sgp41_ok) {
+      {
         float ht = NAN, hh = NAN;
         #if HAS_BME280
         if (d["T"].is<float>() && d["H"].is<float>()) { ht = d["T"]; hh = d["H"]; }
@@ -1732,12 +2401,11 @@ void loop() {
             Serial.println("[SGP41] conditioning done, measuring VOC + NOx");
         } else {
           sgp41_pending = 0;
-          if (++sgp41_fail >= 10) {
-            sgp41_ok = false;
-            Serial.println("[SGP41] no answer 10 s in a row: SGP41 off");
-          }
+          bad = true;
         }
       }
+      if (!bad) sgp41_fail = 0;
+      else if (++sgp41_fail >= GONE_READS) sensorGone(HP_SGP41);
     }
     #endif
 
@@ -1755,7 +2423,8 @@ void loop() {
     #endif
 
     #if HAS_SCD41
-    if (c_scd.ok) {
+    // The last result, repeated between two 5 s cycles, never an old one.
+    if (scd41_ok && c_scd.ok && now - t_scd_data <= SCD_STALE_MS) {
       d["co2"]      = c_scd.co2;
       d["TEMP_SCD"] = c_scd.T;
       d["HUM_SCD"]  = c_scd.H;
@@ -1765,5 +2434,16 @@ void loop() {
     String out;
     serializeJson(doc, out);
     sendLine(out);
+  }
+
+  // ── Sensors plugged in while the box runs ─────────────────────
+  // Not in a pass that already read a slow sensor, nor just before the
+  // 1 Hz packet: one piece of bus work per motion-sample period.
+  if (!busy_pass && now - t_slow < SLOW_MS - 30) hotplugService(now);
+
+  if (sensors_dirty) {        // a sensor came or went: tell the application
+    sensors_dirty = false;
+    buildSensorList();
+    sendHeadersAll();
   }
 }

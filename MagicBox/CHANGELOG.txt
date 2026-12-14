@@ -3,6 +3,142 @@
 
 All notable changes to MagicBox, newest first.
 
+v5.10.3 — 14 December 2026
+--------------------------
+
+Sensors can be plugged in while the box is running. Needs firmware 2.5.2
+on the box (in the firmware folder of this package); boxes with older
+firmware work exactly as before.
+
+Five lessons were also checked step by step before a high-school class:
+Physics of the Atmosphere, The Beer–Lambert Law, Solar Panels, CO₂ and
+Photosynthesis, Pressure and Altitude. What changed in them is marked
+"(lesson review)" below.
+
+Added:
+
+  - **Plug a sensor in while the box is running: it appears within about
+    two seconds.** Until now a sensor plugged in after the box was switched
+    on did nothing until the USB lead was pulled out and put back, and the
+    application learned which sensors a box has only when the box connected.
+    With firmware 2.5.2 the box finds the new sensor by itself and tells the
+    application: its cards appear in Live Data, its value on the box's tile
+    on the Home page, and the activities that need it accept the box, with
+    no reconnecting and nothing to press. The CO₂ sensor shows its first
+    value about five seconds later (the time it needs to measure), the gas
+    sensors after their usual warm-up.
+  - A sensor pulled out stops looking live. Its card in Live Data fades
+    and gets a red dot, as for a box that went offline, while the box's
+    other cards carry on; its value leaves the box's tile on the Home page, and Air Quality
+    stops offering a quantity no box measures any more. The chart keeps what
+    was measured up to then, and the card comes back to life with the first
+    reading after the sensor is plugged back in.
+  - Each box is followed by itself: with several boxes connected, some on
+    USB and some on WiFi, plugging a sensor into one changes nothing for the
+    others. The status bar says which box gained or lost which quantities,
+    and the same line is kept in Settings → Advanced.
+
+  - **CO₂ and Photosynthesis has a "Light changed: restart the slope"
+    button (lesson review).** The rate under the cards is the slope of the
+    last minutes of the step, so after the lamp was dimmed it went on mixing
+    the bright minutes with the dim ones. Press the button after the three
+    minutes of settling and after every change of light, and the slope is
+    measured only from that moment. In the series of light levels every
+    Capture restarts it by itself.
+  - Physics of the Atmosphere: the pressure tendency comes with its ± and
+    the conclusion quotes both predictions, the one from the start and the
+    one written before the monitoring (lesson review).
+
+Fixed:
+
+  - A sensor added after a very long session is saved to disk. The
+    automatic log gets a new column when a sensor starts sending; after
+    about 20 hours of running the new column was silently left out of the
+    file (the values were only in memory). The log now carries on in a
+    second file, named like the first with _2 at the end, that has the
+    new column. In a shorter session the one file simply gains the column,
+    as before; a sensor pulled out leaves its column, with empty cells from
+    then on.
+  - **Starting the application with the box already running shows all its
+    sensors at once.** The application then guessed the sensors from the
+    first values it received, so a sensor that sends later (CO₂) appeared
+    only after its first value. It now takes the complete list from the
+    box's own answer (firmware 2.3.0 or newer).
+
+  - Capture no longer keeps an old value (all lessons; lesson review).
+    When a sensor was pulled out, or stopped answering, its last value stayed
+    on the screen and 📌 Capture stored it as if it had just been measured. A
+    reading older than about ten seconds is now refused, with "No fresh
+    reading of …" in the status line, and the step does not count as
+    captured. If the sensor a lesson needs leaves its box in the middle of
+    the lesson (firmware 2.5.2 reports it), the red banner says which
+    sensor is missing from which box.
+  - **The Beer–Lambert Law: "Set reference I₀" in the dark is refused
+    (lesson review).** With the lamp off the button took 0 lx as the
+    reference, every absorbance became meaningless, and the step looked
+    done. Under 5 lx the app now says "Too dark for a reference" and waits
+    for a real blank. Readings under 10 lx show a decimal instead of "0",
+    an absorbance above 2 (less than 1 % of the light gets through) is
+    marked ⚠️ as mostly noise, and choosing another box clears I₀ and the
+    samples, because lux read by two different boxes cannot be compared.
+    The check step gives the same verdict as the conclusion ("2.0 % below
+    I₀") instead of "−2.0 % away".
+  - **Solar Panels: θ = 0° is found with a pencil, not with "the smallest
+    shadow of the board" (lesson review).** The old instruction was the
+    wrong way round: a board facing the sun casts its largest shadow. Stand
+    a pencil upright on the board and turn the board until the pencil's
+    shadow disappears. The screen, the teacher guide and the student sheet
+    now say so, in all four languages.
+  - Solar Panels: one more Capture after the list of angles was finished
+    replaced the control reading (0° again) with whatever the board pointed
+    at. The app now says the series is complete; choose an angle in the
+    list to measure it again. The power in the conclusion is worked out
+    with the air temperature captured with each reading, not with the one
+    from the temperature step, and "about twenty panels" became what the
+    numbers give: about 20 m² of panels, roughly ten real ones.
+  - **CO₂ and Photosynthesis: Capture before 3:00 keeps no rate (lesson
+    review).** A slope over one minute is noise, yet it went into the
+    conclusion. The app now says how long to wait. The analysis step no
+    longer claims that the soil control is subtracted: the pupils subtract
+    it themselves, as the guide says. On a box without the weather sensor
+    the screen says that 1013.25 hPa is assumed for the grams.
+  - **Pressure and Altitude: "the result is trustworthy" only when
+    something was checked (lesson review).** The verdict appeared even with
+    a single ground-floor reading and no return, and even when the pressure
+    rose on the way up. It now needs two ground-floor readings or the
+    return row, and a real drop; otherwise the step says what is missing.
+    Capturing the ground floor again after the climb no longer counts as
+    "noise": that difference is weather drift, which the return row
+    measures.
+  - Physics of the Atmosphere: the pressure tendency is worked out from
+    everything the box measured since it was connected, as the guide
+    describes (leave the box logging during the lesson), not only from the
+    minutes spent on the monitoring step. When the slope is smaller than
+    twice its ±, the app writes "not distinguishable from steady" instead
+    of a three-hour verdict. Do not use it for a box that was carried
+    between floors. Fog is now "likely" below a dew-point deficit of
+    2.5 °C and "possible" up to 5 °C (it used to say likely below 5 °C).
+
+Changed:
+
+  - The application knows firmware 2.5.2 as the current one. A box on
+    2.2.6 or newer is still not told to update: those boxes work as they
+    are, and plugging sensors in before the USB lead remains the rule for
+    them.
+  - When no connected box has the sensor a lesson needs, the banner no
+    longer orders the box to be switched off first: plug the sensor in, and
+    restart the box only if the sensor does not appear within a few seconds
+    (boxes with firmware older than 2.5.2 need the restart).
+  - The Activities page describes The Beer–Lambert Law as it is taught:
+    coloured water that gets more and more concentrated, not "more and more
+    layers". CO₂ and Photosynthesis says on its first screen what fits in
+    one lesson of 50 minutes (light and dark) and what needs two or three
+    (the series of light levels).
+  - Teacher guides (four languages): Solar Panels no longer says that a
+    step "does not move on without a captured value" (the button turns
+    pale, it does not block); CO₂ and Photosynthesis no longer names
+    firmware 2.3.0 as the current one.
+
 v5.10.2 — 14 December 2026
 --------------------------
 

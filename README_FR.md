@@ -4,7 +4,7 @@
 
 [English](README.md) · [Română](README_RO.md) · **Français** · [Deutsch](README_DE.md)
 
-**Version 5.10.2** · Windows 10 / 11 · l'application et les documents en anglais, roumain, français et allemand
+**Version 5.10.3** · Windows 10 / 11 · l'application et les documents en anglais, roumain, français et allemand
 
 ## Pour les enseignants
 
@@ -29,14 +29,14 @@ alt="Une expérience guidée : Le thermomètre magique"></p>
 expérience guidée. Chaque écran et chaque bouton sont expliqués, en images,
 dans le [Manuel d'utilisation](MagicBox/docs/fr/manuel_utilisateur.pdf) [⬇](https://github.com/GeoEduLab/MagicBox/raw/main/MagicBox/docs/fr/manuel_utilisateur.pdf).*
 
-### ⬇️ [Télécharger MagicBox 5.10.2 (un seul fichier ZIP)](https://github.com/GeoEduLab/MagicBox/releases/download/v5.10.2/MagicBox_v5.10.2.zip)
+### ⬇️ [Télécharger MagicBox 5.10.3 (un seul fichier ZIP)](https://github.com/GeoEduLab/MagicBox/releases/download/v5.10.3/MagicBox_v5.10.3.zip)
 
 L'archive contient tout : l'application, les guides, les fiches, le firmware
 du boîtier et son guide d'installation, tous de la même version.
 
 Les documents seuls (guides, fiches, Premiers pas, manuel technique, guide du
 firmware, dans les quatre langues, dans les mêmes dossiers que dans
-l'application) : **[MagicBox_docs_v5.10.2.zip](https://github.com/GeoEduLab/MagicBox/releases/download/v5.10.2/MagicBox_docs_v5.10.2.zip)**. Chaque PDF
+l'application) : **[MagicBox_docs_v5.10.3.zip](https://github.com/GeoEduLab/MagicBox/releases/download/v5.10.3/MagicBox_docs_v5.10.3.zip)**. Chaque PDF
 ci-dessous s'ouvre aussi ici, sur GitHub ; la flèche ⬇ à côté le télécharge.
 
 ---
@@ -116,7 +116,7 @@ Si un boîtier posé à plat indique une accélération Z d'environ −1 g au li
 
 ## 3. Les documents
 
-Tous dans une seule archive : **[MagicBox_docs_v5.10.2.zip](https://github.com/GeoEduLab/MagicBox/releases/download/v5.10.2/MagicBox_docs_v5.10.2.zip)**. Un
+Tous dans une seule archive : **[MagicBox_docs_v5.10.3.zip](https://github.com/GeoEduLab/MagicBox/releases/download/v5.10.3/MagicBox_docs_v5.10.3.zip)**. Un
 seul PDF : cliquez sur son nom pour le lire sur GitHub, ou sur ⬇ pour le
 télécharger.
 

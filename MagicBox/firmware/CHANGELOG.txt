@@ -1,7 +1,7 @@
 ﻿FIRMWARE CHANGELOG
 ==================
 
-Firmware for the ESP32 box: serial_wifi_v2_5_1, which drives all four
+Firmware for the ESP32 box: serial_wifi_v2_5_2, which drives all four
 sensors, the optional soil, gas and particle sensors, and talks to the application over both USB and WiFi. Newest version
 first.
 
@@ -9,6 +9,68 @@ Until 25 September 2026 there was also a USB-only variant, serial_only
 (1.x, last v1.3.4), whose versions advanced in step with the WiFi firmware;
 the older entries below still say when a change applied to it. It is no
 longer shipped.
+
+v2.5.2 — 14 December 2026
+-------------------------
+
+Sensors can be plugged in while the box is running. MagicBox 5.10.3 or
+newer shows the new sensor at once; an older application keeps working as
+before and shows it after reconnecting. The rule for pupils stays "sensors
+first, then the USB lead": it is the gentlest for the connectors, but it is
+no longer needed.
+
+Added:
+
+  - **Plug a sensor in while the box is running: it appears within about
+    two seconds.** Until now the box looked for its sensors only when it
+    was switched on. A sensor plugged in afterwards did nothing until the
+    USB lead was pulled out and put back, which restarts the box and the
+    measurement. The box now looks once a second for the sensors it does
+    not have, starts the one that answers and tells the application. This
+    works for the light sensor, temperature/humidity/pressure, the motion
+    sensor, CO₂ (first value about five seconds later, the time it needs to
+    measure), the soil probe and both gas sensors (after their usual
+    warm-up). A sensor that already works is never touched by the search,
+    and the motion readings go on, 50 a second, while a new sensor starts.
+  - The particle sensor (BMV080) is the exception: it is still found only
+    when the box is switched on, because starting it stops the box for one
+    to two seconds. Plug it in first.
+  - HOTPLUG, typed in the Serial Monitor, lists which sensors are running
+    and which are missing.
+
+Fixed:
+
+  - A sensor pulled out no longer leaves frozen or meaningless values.
+    Before, the box went on sending for a sensor that was no longer there:
+    the last CO₂ value for ever, a light reading that could jump to full
+    sunlight, temperature and pressure that could turn to nonsense. The
+    soil and gas sensors were switched off after ten seconds and stayed off
+    until the box was restarted. Now the values of a sensor that stops
+    answering are left out within two seconds (CO₂: within twelve, two of
+    its measuring cycles), the application is told, and the sensor starts
+    again when it is plugged back in.
+  - Pushing a connector in no longer stalls the box. A connector going
+    in can hold the sensor wiring low for a moment, and every sensor then
+    waited for it. The box now notices within a few thousandths of a
+    second, frees the wiring and carries on; USB and WiFi are not affected.
+    If the wiring stays blocked for two seconds (a faulty sensor or cable),
+    all sensors are left out until it is free, instead of the box crawling.
+  - The motion sensor comes back after a dip in power. Plugging in a
+    sensor can make the supply dip for an instant; the motion sensor then
+    restarts asleep and reads zero on every axis. The box sees that and
+    starts it again within half a second. (Before, it retried thirty
+    times and then gave up until the next restart.) If it restarts awake
+    but with its factory settings, where a box lying flat would read 4 g,
+    the box writes its settings again within a second.
+  - The first CO₂ value arrives a few seconds sooner after switch-on: when
+    the sensor's result is not ready the box asks again a second later,
+    not five.
+
+Unchanged:
+
+  - What the box sends for each sensor, and the meaning of every value.
+    A box whose sensors are all plugged in before switch-on sends exactly
+    what it sent with 2.5.1.
 
 v2.5.1 — 9 November 2026
 ------------------------
