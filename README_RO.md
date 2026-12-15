@@ -4,7 +4,7 @@
 
 [English](README.md) · **Română** · [Français](README_FR.md) · [Deutsch](README_DE.md)
 
-**Versiunea 5.10.3** · Windows 10 / 11 · aplicația și documentele în română, engleză, franceză și germană
+**Versiunea 5.10.4** · Windows 10 / 11 · aplicația și documentele în română, engleză, franceză și germană
 
 ## Pentru profesori
 
@@ -28,14 +28,14 @@ alt="Un experiment ghidat: Termometrul magic"></p>
 Fiecare ecran și fiecare buton sunt explicate, cu imagini, în
 [Manualul de utilizare](MagicBox/docs/ro/manual_de_utilizare.pdf) [⬇](https://github.com/GeoEduLab/MagicBox/raw/main/MagicBox/docs/ro/manual_de_utilizare.pdf).*
 
-### ⬇️ [Descărcați MagicBox 5.10.3 (un singur fișier ZIP)](https://github.com/GeoEduLab/MagicBox/releases/download/v5.10.3/MagicBox_v5.10.3.zip)
+### ⬇️ [Descărcați MagicBox 5.10.4 (un singur fișier ZIP)](https://github.com/GeoEduLab/MagicBox/releases/download/v5.10.4/MagicBox_v5.10.4.zip)
 
 Arhiva conține tot: aplicația, ghidurile, fișele, firmware-ul cutiei și
 ghidul de instalare a firmware-ului, toate din aceeași versiune.
 
 Doar documentele (ghiduri, fișe, Primii pași, manualul tehnic, ghidul de
 firmware, în patru limbi, în aceleași foldere ca în aplicație):
-**[MagicBox_docs_v5.10.3.zip](https://github.com/GeoEduLab/MagicBox/releases/download/v5.10.3/MagicBox_docs_v5.10.3.zip)**. Fiecare PDF de mai jos se
+**[MagicBox_docs_v5.10.4.zip](https://github.com/GeoEduLab/MagicBox/releases/download/v5.10.4/MagicBox_docs_v5.10.4.zip)**. Fiecare PDF de mai jos se
 deschide și aici, pe GitHub; săgeata ⬇ de lângă el îl descarcă.
 
 ---
@@ -111,7 +111,7 @@ cutiilor**. Nu e nevoie de alt firmware.
 ## 3. Documentele
 
 Toate documentele într-o singură arhivă:
-**[MagicBox_docs_v5.10.3.zip](https://github.com/GeoEduLab/MagicBox/releases/download/v5.10.3/MagicBox_docs_v5.10.3.zip)**. Un PDF anume: clic pe nume ca
+**[MagicBox_docs_v5.10.4.zip](https://github.com/GeoEduLab/MagicBox/releases/download/v5.10.4/MagicBox_docs_v5.10.4.zip)**. Un PDF anume: clic pe nume ca
 să-l citiți pe GitHub, sau pe ⬇ ca să-l descărcați.
 
 | | Română | English | Français | Deutsch |

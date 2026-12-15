@@ -3,6 +3,361 @@
 
 All notable changes to MagicBox, newest first.
 
+v5.10.4 — 14 December 2026
+--------------------------
+
+Five more lessons were checked step by step, on the screen and against
+their guides: The Water Cycle, Air Convection, Urban Heat Islands, Air
+Before and After Airing, Indoor Pollution. A second review looked at Gyro
+Target, The Box in Balance and Air Quality, and a third at Light is
+Everywhere, The Magic Thermometer, The Air We Breathe, Soil and Water and
+Flying Straight. On 15 December a fourth review went through eight
+Explore tools: Solar Energy, Heat Islands with Several Boxes, The
+Greenhouse Effect, Measurement Notebook, Spectroscopy, Breathing in the
+Classroom, Breathing Around the School and Soil Drought. Nothing changes on
+the box: the firmware stays 2.5.2.
+
+Added:
+
+  - The Greenhouse Effect: "Lamp on now" and the warming since then.
+    The two jars are compared by how much each one warms under the lamp, and
+    that number was nowhere on the screen: the class subtracted two readings
+    by hand in each window. Press "Lamp on now" when you switch the lamp on;
+    the line next to the button then reads, for example, "Warming since the
+    lamp went on: +2.3 °C in 12:40 (it was 21.0 °C)". Do the same in the
+    window of the other jar and compare the two numbers.
+  - Measurement Notebook: every point remembers its box. The table has a
+    "Box" column, and the exported file and the safety file in the logs
+    folder end with two new columns, "box" (its name) and "box id". Three
+    groups with three boxes can now tell their points apart afterwards.
+  - Breathing in the Classroom: the Legend sheet of the Excel file says
+    which gas sensor filled the VOC column (an SGP30 gives ppb, an SGP41 an
+    index; it warns when both were used in one recording), and says so when
+    the temperature and humidity came from the CO₂ sensor because the box
+    had no BME280. The Legend promised that line and did not write it.
+
+Fixed:
+
+  - **Measurement Notebook: "Save the value" no longer saves an old
+    value.** With the box disconnected the live field showed "—", and Save
+    stored the last number the box had ever sent, with the time of the
+    click. It now saves only a value the box is sending right now; with a
+    box that is disconnected or silent, or a sensor that was pulled out, it
+    says that nothing was saved. A reading that is not a number is refused
+    too (one such point stopped the chart from drawing).
+  - **Heat Islands with Several Boxes: two boxes with the same name are two
+    places.** Two boxes both named "Yard" were counted as one, and the
+    screen asked to "connect at least two boxes".
+  - **Heat Islands with Several Boxes: a reading that cannot be air is left
+    out.** A faulty sensor reporting −40 °C gave "ΔT = 60.9 °C: a real
+    difference". Readings outside −30…60 °C are ignored; the box's row shows
+    "— °C (no valid reading)".
+  - **Heat Islands with Several Boxes: a box that stopped sending shows no
+    average.** Its last minute stayed on the screen and in ΔT for as long as
+    the window was open (twelve minutes later it still gave "ΔT = 10 °C").
+    After a minute and a half without data, or when its temperature sensor
+    is pulled out, its row shows "— °C" and it leaves the comparison.
+  - **Heat Islands with Several Boxes: "Record the scatter" asks before it
+    replaces a value, and questions a large one.** A second press, out in
+    the yard, silently replaced the scatter measured side by side. And a
+    scatter of several degrees (one box in the sun) was accepted without a
+    word: the verdict then said "no difference you can detect" about a
+    difference of 4 °C. The app now asks before replacing, asks again when
+    the boxes differ by more than 1.5 °C, and never says "no difference"
+    about more than 3 °C: it asks you to record the scatter again.
+  - **Heat Islands with Several Boxes: a difference just above the scatter
+    is "probably real".** At 1.1 times the scatter the verdict already said
+    "a real difference between the places". Between one and two times it now
+    says "probably a real difference. Swap the boxes between the places to
+    be sure"; from two times the scatter it says "a real difference".
+  - The Greenhouse Effect runs without a light sensor. With two boxes
+    that had no light sensor the box list said "This box lacks the light
+    sensor" for both and the activity could not be opened. The experiment
+    needs CO₂ and temperature; light only shows that both jars get the same
+    lamp. A box without a light sensor now opens with two charts instead of
+    three.
+  - **Spectroscopy: "Change box" takes the reference back on the screen
+    too.** The reference was forgotten with the box, but the line went on
+    saying "✅ I₀ = 800 lx | Now put the solution in the light".
+  - Spectroscopy: a weak reference keeps its decimals. 0.46 lx was
+    shown as "I₀ = 0 lx". Below 100 lx the line now shows one or two
+    decimals.
+  - **Spectroscopy: "Set I₀" takes only a value measured now, and says why
+    when it refuses.** With the box disconnected it took a reading that
+    could be minutes old; in the dark it did nothing at all. It now answers
+    "I₀ not set: the box is not connected" or "no light reaches the sensor".
+  - **Breathing in the Classroom and Breathing Around the School: a silent
+    box turns the status line red.** With the cable pulled or the WiFi lost,
+    an empty row was written every 20 s under "● Recording: n
+    measurement(s)". The line now reads "Recording, but the box has been
+    silent since 10:42: the cells of the rows written since then are
+    empty", on a red background, until the box answers again. Starting a
+    recording when no box is sending asks first.
+  - Breathing in the Classroom: the VOC card names the sensor in use.
+    After a box with an SGP41, a box with an SGP30 kept the title "VOC index
+    (SGP41)" over a value in ppb.
+  - **Breathing Around the School: no advice about the lens for a box that
+    is away.** With the box switched off, the yellow banner said "Nothing
+    may stand within 35 cm above its lens". It now appears only when the
+    box answers and only the particle values are missing.
+  - Soil Drought: "Measure" needs a probe that answers now. Any value
+    the probe had ever sent was enough: with the probe pulled out you got 15
+    seconds of "Measuring…" and then a row with no soil values and an old
+    light value. Measure now says at once "The soil probe sends no value".
+    If the probe stops during the five readings, no row is written and the
+    status line says so (it used to write the mean of two readings under
+    "mean of 5").
+  - Soil Drought: the calibration needs a probe that answers now. With
+    the probe unplugged, "probe in water" stored the reading from before.
+  - Soil Drought: measuring with an uncalibrated probe asks first. The
+    soil moisture column stayed empty and the probe's raw value was in no
+    file; the class found out afterwards. The first "Measure" without a
+    calibration now says so and asks whether to go on, and the Legend sheet
+    of the file gets a note. (No column was added: the file keeps the
+    columns it shares with FieldBox.)
+  - Soil Drought: "Change box" forgets a calibration that was half done
+    (air from one box, water from another) and a measurement under way.
+  - Solar Energy: when the light sensor is pulled out or the box goes
+    offline, the line "Light: Direct sunlight" and the yellow warning no
+    longer stay on the screen. Without a temperature sensor the status line
+    says that the efficiency shown is the fixed 18 % at 25 °C, not a
+    calculated one.
+  - Solar Energy and Live Data: light between 2000 and 20 000 lx is
+    described as "Overcast day or open shade". It read "Indirect sunlight"
+    on a fully overcast day.
+  - Breathing in the Classroom: a CO₂ value that cannot be air (0 ppm from a
+    sensor just plugged in) is left out of the file instead of being
+    written.
+  - Breathing Around the School: typing a place by hand releases the P1 to
+    P4 buttons (P2 stayed highlighted over "car park"); a place wiped
+    during a recording keeps the last one in the file; "Change box" blanks
+    the cards instead of showing the previous box's numbers.
+  - Measurement Notebook: with more than twenty points the labels under the
+    chart no longer overlap (every second or third point is named; the
+    table names them all). The exported file is called "notebook_…", like
+    the safety file; it was "logbook_…".
+  - The tests of the application no longer touch the settings of the
+    computer they run on (a developer matter: nothing changes for schools).
+
+  - Indoor Pollution: the fall rate is the fast fall, not the flat end.
+    The analysis used the rate that was on the screen when you pressed the
+    green button. After ten minutes of airing that is the last, almost flat
+    part of the curve: a room that had lost 150 ppm a minute at first was
+    reported as "falling by 4 ppm/min", and the question "which was faster,
+    the rise or the fall?" got the wrong answer. Each rate is now that of
+    the steepest three minutes of its step, shown under the live rate as
+    "steepest so far". A step shorter than one minute gives no rate.
+  - Indoor Pollution: pressing Back no longer changes the rates. Going
+    back from the analysis to look at a chart replaced both rates, after
+    fifteen seconds, with the slope of three points of noise, and the
+    conclusion quoted that.
+  - **Urban Heat Islands: the offset between the two boxes is the one at
+    Capture.** It followed the two boxes all the time, so opening the
+    calibration step again during the walk, with the boxes far apart,
+    replaced it with the difference between two places (several degrees in
+    the conclusion). It is now kept when you press Capture with the boxes
+    side by side, and the screen shows it on its own line.
+  - Urban Heat Islands: the indoor reading is no longer "corrected". The
+    Corrected column removes the warming of the yard during the walk. The
+    classroom did not warm with the yard, so its row now stays as measured,
+    and a note under the table says why.
+  - **The Water Cycle and Air Convection: the conclusion no longer
+    congratulates on a result the numbers do not show.** "You measured
+    evaporation and condensation!" appeared even when the humidity had not
+    moved, and "You measured a convection current!" even when it was no
+    warmer above the bowl than on the desk. If the humidity rose by less
+    than the sensor's own error (3 percentage points), or the temperature by
+    less than 0.5 °C, or a reading was never captured, the first line now
+    says so and tells the group what to check before measuring again. The
+    numbers and the prediction are shown as before.
+  - The Water Cycle: the highest humidity above the warm water is forgotten
+    when another box is chosen; it used to keep the first box's value.
+  - **Air Before and After Airing: the red banner asks for one sensor, not
+    for all of them.** With no air sensor on any box it said "No connected
+    box has the CO₂ sensor, the particle sensor and the gas sensor plugged
+    in. Plug them into the sockets", although the lesson runs with any one
+    of them (and it named the gas sensor twice when one was pulled out). It
+    now lists them with "or" and says "plug one of them into a socket".
+  - A sensor pulled out during these five lessons no longer looks live.
+    Its card kept the last number with a green dot. It now fades and gets a
+    red dot, as in Live Data, and comes back with the first reading after
+    the sensor is plugged in again (firmware 2.5.2). In Indoor Pollution
+    the "Air quality" verdict is cleared with it.
+  - Air Before and After Airing: a sensor plugged in while a text step
+    (analysis, conclusion) was on the screen is simply there at the next
+    measuring step; the lesson no longer tries to draw its card on a screen
+    that has gone.
+
+  - Gyro Target: levels 1 and 3 finished by themselves. Their target is
+    the centre, and a box lying flat puts the dot exactly there, so after two
+    seconds the level was complete and the best time in the class belonged to
+    whoever had not touched the box. A level now counts only after the dot
+    has been past the 16° ring; until then the arena says "Tilt the box until
+    the red dot passes the 16° ring, then bring it back onto the target".
+  - Gyro Target: the level's clock starts at the pupil's first movement, not
+    when the level's text appears, so reading the instructions no longer
+    counts as playing time.
+  - Gyro Target: closing the results window with Close (instead of Play
+    Again) left the arena frozen. The game goes on.
+  - Gyro Target: Restart on a level already completed no longer greys out
+    Next Level; a box that stops sending is named on the arena instead of
+    leaving the dot frozen; one damaged reading no longer blocks the dot
+    until Restart; and 2.03 s followed by 2.02 s reads "about the same", not
+    "faster" (times within a tenth of each other).
+  - The Box in Balance: Capture now reads the last second. The lesson's
+    rule is "move, stop, count to three, then read", but Capture averaged
+    five seconds, two of them from the old position: flat and then on its
+    edge was stored as 0.72 g under a conclusion saying "always about one
+    g". The other lessons keep their five seconds.
+  - Air Quality: two boxes with the same name counted as one place. The
+    window said "Connect at least two boxes" and "all places well
+    ventilated" while one of the two gauges showed 1520 ppm. Places are now
+    told apart by the box itself; the name is only what is written.
+  - Air Quality: a box whose CO₂ sensor is pulled out while it runs
+    (firmware 2.5.2) kept "1520 Moderate" on its gauge as if it were live.
+    The figure now turns grey under "sensor unplugged" and comes back when
+    the sensor does.
+  - Air Quality: a reading that cannot be air (0 ppm, or not a number) was
+    given a band, "Excellent" or "Dangerous". Anything under 250 ppm is now
+    shown as "no valid reading" and left out of the difference and the
+    verdict.
+  - Air Quality: with a box connected that has no CO₂ sensor the window said
+    "No box connected". It now says that no connected box has a CO₂ sensor.
+
+  - **Flying Straight: a box that was switched off could win the
+    challenge.** The horizon went on showing the last tilt the box had sent.
+    If the cable came out, the WiFi dropped or the motion sensor was pulled
+    while the box lay flat, the circle stayed green, the ten seconds ran out
+    and "Congratulations, pilot!" unlocked the button. Now, when no motion
+    data has arrived for a second and a half, the Roll and Pitch cards fade,
+    the timer goes back to zero under "The box is not sending motion data",
+    and Reading 1 / Reading 2 save nothing. It starts again by itself when
+    the data return.
+  - Flying Straight: the ten seconds are real seconds. They were counted in
+    screen updates, so a slow computer made the challenge longer.
+  - Flying Straight: the conclusion said "after 1 tries". It now says "at
+    the first try" or "after 3 tries".
+  - Light is Everywhere: "real, not luck" needs two readings. With one
+    Capture in each place the screen had nothing to compare the jump with,
+    and announced that 40 lx under the desk against 41 lx at the window was
+    "real, not luck". With a single reading per place it now asks for a
+    second Capture, and two identical readings no longer make a 1 lx jump
+    "real".
+  - **Light is Everywhere, Soil and Water: the conclusion showed "b" as
+    letters**, as in "The window had about b100 times/b more light" and
+    "bPot 1/b". The lines are now plain text.
+  - Light is Everywhere: a desk that reads 0 lx was reported as "not both
+    measured yet", although both places had been measured. The conclusion
+    now says that there was almost no light under the desk and gives the
+    window's value.
+  - **The Air We Breathe: the "How sure are we?" step now has something to
+    look at.** It asked for a second breath but showed neither the number
+    nor the chart, and the "highest value" kept only the bigger of the two
+    breaths. The step now shows the CO₂, the chart, and both jumps one under
+    the other ("First time: from 650 to 2400 ppm, a jump of 1750 ppm"), and
+    warns when the second try started more than 100 ppm above the first,
+    which means the group did not wait long enough. The conclusion compares
+    the two jumps.
+  - Soil and Water: a probe that had gone silent was still captured.
+    Capture, In air and In water took the probe's last number however old it
+    was, so a probe pulled out a minute earlier still put "41 %" in the
+    table, or became the calibration. A reading older than ten seconds is
+    now refused with "No fresh reading from …", which is no longer mixed up
+    with "Calibrate the probe first".
+  - Soil and Water: the calibration step opened before the box was
+    connected stayed at "Connect a box with a soil probe." for the whole
+    lesson. The row for a box now appears when the box does.
+  - Soil and Water with one box: "highest" was the wrong pot's value.
+    With one probe moved from pot to pot, what it read in pot 1 was written
+    down as the highest value of pot 2 as soon as pot 2 was chosen. With one
+    box the table now has no "highest" (the pupils read it off the chart)
+    and the line on the chart is called "Probe", not "Pot 1". With one probe
+    in each pot nothing changes.
+  - Soil and Water: the chart of the water step began with the whole lesson
+    so far, calibration included (0 % in air, 100 % in water), on a box that
+    has only the soil probe. It now begins with the watering, and coming
+    back to the step no longer shows an empty chart.
+  - Soil and Water: a second try at calibrating that fails no longer erases
+    the good calibration the box already had; pressing In water first now
+    says "Now hold the probe in the air" instead of "Not calibrated yet"; a
+    fourth box with a probe is ignored instead of appearing as "Pot None";
+    when a second box joins, the "The probe is in:" buttons disappear, since
+    each box then has its own pot.
+  - A sensor pulled out during Light is Everywhere, The Magic Thermometer or
+    The Air We Breathe no longer leaves its last number on the card: the
+    card fades, as in the other lessons, and in The Air We Breathe the "Air
+    quality" verdict is cleared.
+
+Changed:
+
+  - The Activities page describes two lessons as they are taught. The Water
+    Cycle no longer says "breathe on it" (the lesson asks that nobody
+    breathes on the box: breath is warm and almost saturated), and Air
+    Convection no longer promises readings at the floor and the ceiling:
+    the screen measures at the desk and above a bowl of warm water, and the
+    floor-to-ceiling profile is the second lesson in the teacher guide.
+  - The journal file of every lesson names what was captured: "Temperature
+    22.4 °C, Humidity 41 %" instead of "T = 22.4, H = 41", and in Soil and
+    Water "pot 1 12 %" instead of "POT1 = 12.00".
+  - Light is Everywhere: for the youngest pupils a very large ratio reads
+    "more than 1000 times more light" instead of "6667 times".
+  - The Magic Thermometer: the conclusion answers the question the lesson
+    asks about humidity, with the group's two humidity values. The advice
+    to measure again says "wait until the timer turns green"; it said "the
+    full 90 seconds" while the timer turned green at 75.
+  - Flying Straight: the reversal test is explained without signed numbers,
+    for pupils who have not met them: the box leans "one way, then the other
+    way" (the surface is tilted) or "the same way both times" (the box). The
+    student sheet has the same two boxes to tick.
+  - Soil and Water: the introduction said the probe measures how well soil
+    "conducts an electric field". It is a capacitive probe: it measures how
+    much electric charge the soil around it can store, and water stores far
+    more than dry soil. The analysis adds that water standing in a puddle
+    on top of clay makes the probe underneath read low.
+  - Solar Energy: the chart keeps the whole day. The activity is about
+    sunlight through the day, and the chart showed the last two minutes. It
+    now keeps the whole session, up to eight hours, with the time axis in
+    hours when it needs them. Indoors the model cards show one decimal
+    (500 lx is 4.2 W/m², which read "4").
+  - Solar Energy: the warning about a box with very old firmware says
+    "reflash the box with the current firmware"; it named versions 2.2.5 /
+    1.3.4, which are themselves long out of date.
+  - The Greenhouse Effect: the charts show the last hour instead of the last
+    30 minutes, so the ten minutes of settling and the 25 minutes under the
+    lamp fit on one screen. Above 5000 ppm a note says that the CO₂ sensor
+    is accurate only from 400 to 5000 ppm.
+  - Spectroscopy: absorbance is shown with two decimals (the light sensor
+    resolves about 1 %, the third decimal was noise), and above A ≈ 1 a note
+    asks to dilute the solution.
+  - The start page of Breathing in the Classroom, Breathing Around the
+    School and Soil Drought no longer says to unplug the box after changing
+    a sensor: with firmware 2.5.2 a sensor plugged in while the box runs
+    turns green within a few seconds. Only the particle sensor (BMV080)
+    still needs the box to be unplugged and plugged in again.
+  - Soil Drought: the light card says "lx", like the file.
+  - Teacher guides (four languages): Solar Energy, Heat Islands with Several
+    Boxes (the chart keeps four hours, not one), The Greenhouse Effect,
+    Measurement Notebook, Spectroscopy, Breathing in the Classroom,
+    Breathing Around the School and Soil Drought describe the screens as
+    they are now.
+  - Teacher guides (four languages): Light is Everywhere, The Magic
+    Thermometer, The Air We Breathe, Soil and Water and Flying Straight
+    describe the screens as they are now.
+  - Teacher guides (four languages): Gyro Target gives the real tolerance
+    (about seven degrees, it said four or five) and explains when a level
+    starts to count and when its clock starts; The Box in Balance says
+    Capture saves the last second; Air Quality describes the grey "sensor
+    unplugged" gauge.
+  - Teacher guides (four languages): Indoor Pollution explains which rates
+    the analysis uses; Urban Heat Islands explains the offset kept at
+    Capture and the uncorrected indoor row (also on the student sheet); The
+    Water Cycle and Air Convection mention the warning in the conclusion;
+    Air Before and After Airing mentions the faded card.
+  - User manual and technical manual (four languages): they still said that
+    a sensor plugged in while the box runs needs the box to be restarted.
+    With firmware 2.5.2 it appears by itself within a couple of seconds;
+    only boxes with older firmware need to be switched off and on again.
+
 v5.10.3 — 14 December 2026
 --------------------------
 
