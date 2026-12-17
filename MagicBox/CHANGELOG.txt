@@ -3,6 +3,28 @@
 
 All notable changes to MagicBox, newest first.
 
+v5.10.5 — 17 December 2026
+--------------------------
+
+Fixed:
+
+  - A box already running could show only one of its sensors.
+    With CO₂, SGP30 and SGP41 in the same box, the screens
+    and the saved file had CO₂ only: the gas readings (TVOC, eCO₂, VOC and NOx
+    index) were thrown away. MagicBox guessed the kind of box from the first
+    reading it saw and then looked for nothing else. It now reads every sensor
+    the box sends, whenever you open the program. Nothing changes on the box:
+    the firmware stays 2.5.2.
+  - Home counted the two gas sensors as one. A box with CO₂, SGP30 and
+    SGP41 read "2 sensors". It now reads "3 sensors", and the box shows a
+    value for each: TVOC from the SGP30 and the VOC index from the SGP41.
+
+Changed:
+
+  - "Gases" is now called by its name. A lone "100 Gases" told a pupil
+    nothing. Home and Live Data write "TVOC" for the SGP30 and "VOC index"
+    for the SGP41, in all four languages.
+
 v5.10.4 — 14 December 2026
 --------------------------
 
